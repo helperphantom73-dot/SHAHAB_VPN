@@ -80,7 +80,6 @@ jobs:
             https://raw.githubusercontent.com/nayuki/QR-Code-generator/master/cpp/qrcodegen.cpp
 
           cp src/main.cpp android_build/app/src/main/cpp/main.cpp
-          sed -i 's/f->LegacySize/f->FontSize/g' android_build/app/src/main.cpp
 
       - name: Generate Android Gradle, Manifest, CMake & System Bridge
         env:
