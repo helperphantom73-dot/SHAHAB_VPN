@@ -1,0 +1,163 @@
+name: Shahab Server Sync
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+  push:
+    paths:
+      - '.github/workflows/sync-servers.yml'
+
+permissions:
+  contents: write
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Aggregate, Filter & Pre-probe Nodes
+        run: |
+          python3 - << 'EOF'
+          import base64, concurrent.futures, json, os, re, socket, time, urllib.parse, urllib.request
+
+          SOURCES = [
+              "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/v2ray/super-sub.txt",
+              "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/hysteria2.txt",
+              "https://raw.githubusercontent.com/MatinGhanbari/v2ray-configs/main/subscriptions/filtered/subs/vless.txt",
+              "https://raw.githubusercontent.com/0xRadikal/Free-v2ray-Configs/main/top100.txt",
+              "https://raw.githubusercontent.com/ShatakVPN/ConfigForge-V2Ray/main/configs/ir/light.txt",
+              "https://raw.githubusercontent.com/ShatakVPN/ConfigForge-V2Ray/main/configs/ir/all.txt",
+              "https://raw.githubusercontent.com/itsyebekhe/PSG/main/subscriptions/xray/base64/mix",
+              "https://raw.githubusercontent.com/itsyebekhe/PSG/main/lite/subscriptions/meta/reality",
+              "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/vless.txt",
+              "https://raw.githubusercontent.com/barry-far/V2ray-Config/main/Splitted-By-Protocol/trojan.txt",
+              "https://raw.githubusercontent.com/MahanKenway/Freedom-V2Ray/main/configs/vless.txt",
+              "https://raw.githubusercontent.com/MahanKenway/Freedom-V2Ray/main/configs/trojan.txt",
+              "https://raw.githubusercontent.com/NiREvil/vless/main/sub/SSTime",
+          ]
+
+          SCHEMES = ("vless://", "hy2://", "hysteria2://", "trojan://", "vmess://", "ss://")
+
+          def fetch_text(url):
+              try:
+                  req = urllib.request.Request(url, headers={"User-Agent": "ShahabSync/2.0"})
+                  with urllib.request.urlopen(req, timeout=15) as r:
+                      return r.read().decode("utf-8", errors="ignore")
+              except Exception:
+                  return ""
+
+          def maybe_b64_decode(text):
+              stripped = text.strip()
+              if any(s in stripped for s in SCHEMES):
+                  return text
+              compact = re.sub(r"\s+", "", stripped)
+              if len(compact) < 16:
+                  return ""
+              try:
+                  pad = "=" * ((4 - len(compact) % 4) % 4)
+                  return base64.b64decode(compact + pad).decode("utf-8", errors="ignore")
+              except Exception:
+                  return ""
+
+          def extract_host_port(uri):
+              try:
+                  if uri.startswith("vmess://"):
+                      raw = uri[8:].strip()
+                      pad = "=" * ((4 - len(raw) % 4) % 4)
+                      obj = json.loads(base64.b64decode(raw + pad).decode("utf-8", errors="ignore"))
+                      return str(obj.get("add", "")), int(obj.get("port", 0)), ("tls" if obj.get("tls") == "tls" else "tcp")
+                  u = urllib.parse.urlsplit(uri)
+                  host = u.hostname or ""
+                  port = u.port or 443
+                  q = urllib.parse.parse_qs(u.query)
+                  sec = (q.get("security", [""])[0] or "").lower()
+                  net = (q.get("type", [""])[0] or "").lower()
+                  return host, int(port), f"{sec}:{net}"
+              except Exception:
+                  return "", 0, ""
+
+          def protocol_score(uri):
+              low = uri.lower()
+              if low.startswith("vless://") and "security=reality" in low:
+                  return 100
+              if low.startswith(("hy2://", "hysteria2://")):
+                  return 95
+              if low.startswith("vless://") and ("type=xhttp" in low or "security=tls" in low):
+                  return 85
+              if low.startswith("trojan://"):
+                  return 75
+              if low.startswith("vless://"):
+                  return 65
+              if low.startswith("vmess://"):
+                  return 50
+              return 35
+
+          raw_lines = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=12) as ex:
+              for txt in ex.map(fetch_text, SOURCES):
+                  if not txt:
+                      continue
+                  decoded = maybe_b64_decode(txt) or txt
+                  for line in decoded.splitlines():
+                      line = line.strip()
+                      if line.startswith(SCHEMES) and len(line) < 2048:
+                          raw_lines.append(line)
+
+          dedup = {}
+          for uri in raw_lines:
+              host, port, kind = extract_host_port(uri)
+              if not host or port <= 0 or port > 65535:
+                  continue
+              if host in ("127.0.0.1", "0.0.0.0", "localhost"):
+                  continue
+              key = (host.lower(), port, uri.split("://", 1)[0].lower(), kind)
+              if key not in dedup or protocol_score(uri) > protocol_score(dedup[key]):
+                  dedup[key] = uri
+
+          candidates = sorted(dedup.values(), key=protocol_score, reverse=True)[:700]
+
+          def probe_node(uri):
+              host, port, _ = extract_host_port(uri)
+              if uri.lower().startswith(("hy2://", "hysteria2://")):
+                  try:
+                      socket.getaddrinfo(host, port)
+                      return (protocol_score(uri), 120.0, uri)
+                  except Exception:
+                      return None
+              try:
+                  start = time.monotonic()
+                  with socket.create_connection((host, port), timeout=2.5):
+                      dt = (time.monotonic() - start) * 1000.0
+                  return (protocol_score(uri), dt, uri)
+              except Exception:
+                  return None
+
+          alive = []
+          with concurrent.futures.ThreadPoolExecutor(max_workers=120) as ex:
+              for res in ex.map(probe_node, candidates):
+                  if res is not None:
+                      alive.append(res)
+
+          alive.sort(key=lambda x: (-x[0], x[1]))
+          final_nodes = [x[2] for x in alive[:160]]
+
+          os.makedirs("dist", exist_ok=True)
+          with open("dist/nodes.txt", "w", encoding="utf-8") as f:
+              f.write("\n".join(final_nodes) + "\n")
+          print(f"Collected={len(raw_lines)} Dedup={len(dedup)} Alive={len(final_nodes)}")
+          EOF
+
+      - name: Publish updated nodes to repository
+        run: |
+          git config user.name "Shahab Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add dist/nodes.txt
+          if ! git diff --staged --quiet; then
+            git commit -m "chore(sync): update live nodes [skip ci]"
+            git push
+          else
+            echo "No changes to commit."
+          fi
