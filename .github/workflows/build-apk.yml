@@ -125,8 +125,8 @@ jobs:
                   applicationId "ir.shahab.stealth"
                   minSdk 26
                   targetSdk 35
-                  versionCode 1
-                  versionName "1.0.0"
+                  versionCode 2
+                  versionName "1.1.0"
                   ndk {
                       abiFilters "arm64-v8a", "armeabi-v7a"
                   }
@@ -216,19 +216,19 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp" android:height="108dp"
               android:viewportWidth="108" android:viewportHeight="108">
-              <path android:fillColor="#07080B" android:pathData="M0,0h108v108h-108z"/>
+              <path android:fillColor="#07090D" android:pathData="M0,0h108v108h-108z"/>
               <path android:fillColor="#12E59B" android:pathData="M54,20 L76,54 L54,88 L32,54 Z"/>
-              <path android:fillColor="#07080B" android:pathData="M54,34 L66,54 L54,74 L42,54 Z"/>
-              <path android:fillColor="#F2F5FA" android:pathData="M54,44 L60,54 L54,64 L48,54 Z"/>
+              <path android:fillColor="#07090D" android:pathData="M54,34 L66,54 L54,74 L42,54 Z"/>
+              <path android:fillColor="#F2F6FC" android:pathData="M54,44 L60,54 L54,64 L48,54 Z"/>
           </vector>
           EOF
 
           cat << 'EOF' > android_build/app/src/main/res/values/styles.xml
           <resources>
               <style name="Theme.Shahab" parent="@android:style/Theme.NoTitleBar.Fullscreen">
-                  <item name="android:windowBackground">#07080B</item>
-                  <item name="android:statusBarColor">#07080B</item>
-                  <item name="android:navigationBarColor">#07080B</item>
+                  <item name="android:windowBackground">#07090D</item>
+                  <item name="android:statusBarColor">#07090D</item>
+                  <item name="android:navigationBarColor">#07090D</item>
               </style>
           </resources>
           EOF
@@ -315,7 +315,7 @@ jobs:
                   super.onCreate(savedInstanceState);
                   copyGeoAssets();
                   try { go.Seq.setContext(getApplicationContext()); } catch (Throwable ignored) {}
-                  Libv2ray.initCoreEnv(getFilesDir().getAbsolutePath(), "");
+                  try { Libv2ray.initCoreEnv(getFilesDir().getAbsolutePath(), ""); } catch (Throwable ignored) {}
                   if (Build.VERSION.SDK_INT >= 33) {
                       if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
                           requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1002);
@@ -339,42 +339,44 @@ jobs:
 
               public void requestStartVpn(String xrayJson, String label) {
                   runOnUiThread(() -> {
-                      Intent intent = VpnService.prepare(this);
-                      if (intent != null) {
-                          pendingJson = xrayJson;
-                          pendingLabel = label;
-                          startActivityForResult(intent, REQ_VPN);
-                      } else {
-                          launchVpnService("START", xrayJson, label);
+                      try {
+                          Intent intent = VpnService.prepare(this);
+                          if (intent != null) {
+                              pendingJson = xrayJson;
+                              pendingLabel = label;
+                              startActivityForResult(intent, REQ_VPN);
+                          } else {
+                              launchVpnService("START", xrayJson, label);
+                          }
+                      } catch (Throwable t) {
+                          onNativeVpnState(3, "VPN PREP ERROR");
                       }
                   });
               }
 
               public void requestStopVpn() {
-                  Intent i = new Intent(this, ShahabVpnService.class);
-                  i.setAction("STOP");
-                  startService(i);
-              }
-
-              public static void requestSwitchFromBg(Context ctx, String xrayJson, String label) {
-                  Intent i = new Intent(ctx, ShahabVpnService.class);
-                  i.setAction("SWITCH");
-                  i.putExtra("config", xrayJson);
-                  i.putExtra("label", label);
-                  ctx.startService(i);
+                  try {
+                      Intent i = new Intent(this, ShahabVpnService.class);
+                      i.setAction("STOP");
+                      startService(i);
+                  } catch (Throwable ignored) {}
               }
 
               public void switchVpnConfig(String xrayJson, String label) {
-                  requestSwitchFromBg(this, xrayJson, label);
+                  launchVpnService("SWITCH", xrayJson, label);
               }
 
               private void launchVpnService(String action, String json, String label) {
-                  Intent i = new Intent(this, ShahabVpnService.class);
-                  i.setAction(action);
-                  i.putExtra("config", json);
-                  i.putExtra("label", label);
-                  if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
-                  else startService(i);
+                  try {
+                      Intent i = new Intent(this, ShahabVpnService.class);
+                      i.setAction(action);
+                      i.putExtra("config", json);
+                      i.putExtra("label", label);
+                      if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+                      else startService(i);
+                  } catch (Throwable t) {
+                      onNativeVpnState(3, "SERVICE LAUNCH ERROR");
+                  }
               }
 
               @Override
@@ -384,7 +386,7 @@ jobs:
                       if (resultCode == RESULT_OK && pendingJson != null) {
                           launchVpnService("START", pendingJson, pendingLabel);
                       } else {
-                          onNativeVpnState(3, "VPN permission denied");
+                          onNativeVpnState(3, "VPN PERMISSION DENIED");
                       }
                       pendingJson = null;
                   }
@@ -404,9 +406,9 @@ jobs:
                   try {
                       URL url = new URL(urlStr);
                       conn = (HttpURLConnection) url.openConnection();
-                      conn.setConnectTimeout(9000);
-                      conn.setReadTimeout(12000);
-                      conn.setRequestProperty("User-Agent", "ShahabApp/1.0");
+                      conn.setConnectTimeout(8000);
+                      conn.setReadTimeout(10000);
+                      conn.setRequestProperty("User-Agent", "ShahabApp/1.1");
                       if (conn.getResponseCode() != 200) return "";
                       try (InputStream in = conn.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                           byte[] buf = new byte[8192];
@@ -423,8 +425,10 @@ jobs:
 
               public void copyToClipboard(String text) {
                   runOnUiThread(() -> {
-                      ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-                      if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("SHAHAB Node", text));
+                      try {
+                          ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                          if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("SHAHAB Node", text));
+                      } catch (Throwable ignored) {}
                   });
               }
 
@@ -485,7 +489,22 @@ jobs:
                       NotificationManager nm = getSystemService(NotificationManager.class);
                       if (nm != null) nm.createNotificationChannel(ch);
                   }
+                  try { go.Seq.setContext(getApplicationContext()); } catch (Throwable ignored) {}
+                  try { Libv2ray.initCoreEnv(getFilesDir().getAbsolutePath(), ""); } catch (Throwable ignored) {}
                   sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+              }
+
+              private void enterForegroundSync(String msg) {
+                  Notification n = buildNotification(msg);
+                  try {
+                      if (Build.VERSION.SDK_INT >= 34) {
+                          startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                      } else {
+                          startForeground(NOTIF_ID, n);
+                      }
+                  } catch (Throwable t) {
+                      try { startForeground(NOTIF_ID, n); } catch (Throwable ignored) {}
+                  }
               }
 
               @Override
@@ -502,6 +521,7 @@ jobs:
                   if (config == null || config.isEmpty()) return START_NOT_STICKY;
 
                   if ("START".equals(action) || "SWITCH".equals(action)) {
+                      enterForegroundSync("Connecting: " + currentLabel);
                       if ("SWITCH".equals(action)) vibratePulse(45);
                       new Thread(() -> startOrSwitchCore(config)).start();
                   }
@@ -510,13 +530,7 @@ jobs:
 
               private synchronized void startOrSwitchCore(String configJson) {
                   try {
-                      ShahabHost.onNativeVpnState(1, "Linking " + currentLabel + "...");
-                      if (Build.VERSION.SDK_INT >= 34) {
-                          startForeground(NOTIF_ID, buildNotification("Connecting: " + currentLabel),
-                              ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-                      } else {
-                          startForeground(NOTIF_ID, buildNotification("Connecting: " + currentLabel));
-                      }
+                      ShahabHost.onNativeVpnState(1, "LINKING " + currentLabel);
 
                       if (coreController != null) {
                           try { coreController.stopLoop(); } catch (Throwable ignored) {}
@@ -549,8 +563,8 @@ jobs:
 
                       tunInterface = b.establish();
                       if (tunInterface == null) {
-                          ShahabHost.onNativeVpnState(3, "TUN creation failed");
-                          stopVpn(true);
+                          ShahabHost.onNativeVpnState(3, "TUN DENIED");
+                          stopVpn(false);
                           return;
                       }
 
@@ -573,8 +587,8 @@ jobs:
                       ShahabHost.onNativeVpnState(2, currentLabel);
                       vibratePulse(30);
                   } catch (Throwable t) {
-                      ShahabHost.onNativeVpnState(3, "Core error: " + t.getMessage());
-                      stopVpn(true);
+                      ShahabHost.onNativeVpnState(3, "NODE FAILED");
+                      stopVpn(false);
                   }
               }
 
@@ -607,7 +621,9 @@ jobs:
                       statsExec.shutdownNow();
                       statsExec = null;
                   }
-                  if (sensorManager != null) sensorManager.unregisterListener(this);
+                  if (sensorManager != null) {
+                      try { sensorManager.unregisterListener(this); } catch (Throwable ignored) {}
+                  }
                   if (coreController != null) {
                       try { coreController.stopLoop(); } catch (Throwable ignored) {}
                   }
@@ -615,9 +631,9 @@ jobs:
                       try { tunInterface.close(); } catch (Throwable ignored) {}
                       tunInterface = null;
                   }
-                  stopForeground(STOP_FOREGROUND_REMOVE);
+                  try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Throwable ignored) {}
                   stopSelf();
-                  if (notify) ShahabHost.onNativeVpnState(0, "Disconnected");
+                  if (notify) ShahabHost.onNativeVpnState(0, "DISCONNECTED");
               }
 
               private Notification buildNotification(String text) {
@@ -635,8 +651,10 @@ jobs:
               }
 
               private void updateNotification(String text) {
-                  NotificationManager nm = getSystemService(NotificationManager.class);
-                  if (nm != null) nm.notify(NOTIF_ID, buildNotification(text));
+                  try {
+                      NotificationManager nm = getSystemService(NotificationManager.class);
+                      if (nm != null) nm.notify(NOTIF_ID, buildNotification(text));
+                  } catch (Throwable ignored) {}
               }
 
               private void vibratePulse(long ms) {
@@ -696,7 +714,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: SHAHAB v1.0.${{ github.run_number }}
+          tag_name: v1.1.${{ github.run_number }}
+          name: SHAHAB v1.1.${{ github.run_number }}
           files: android_build/app/build/outputs/apk/release/app-release.apk
           generate_release_notes: true
