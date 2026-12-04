@@ -1,4 +1,4 @@
-// SHAHAB // OBSIDIAN TELEMETRY ENGINE v2
+// SHAHAB VPN // CLEAN MINIMALIST ENGINE v3
 #include "imgui.h"
 #include "imgui_impl_android.h"
 #include "imgui_impl_opengl3.h"
@@ -26,7 +26,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <deque>
 #include <fstream>
 #include <map>
 #include <mutex>
@@ -40,22 +39,19 @@
 #endif
 
 namespace Pal {
-    constexpr ImU32 VOID_TOP     = IM_COL32(7, 9, 13, 255);
-    constexpr ImU32 VOID_BOT     = IM_COL32(4, 5, 8, 255);
-    constexpr ImU32 SURF_1       = IM_COL32(15, 18, 26, 245);
-    constexpr ImU32 SURF_2       = IM_COL32(22, 27, 38, 250);
-    constexpr ImU32 RIM_LIGHT    = IM_COL32(255, 255, 255, 24);
-    constexpr ImU32 BORDER_DIM   = IM_COL32(255, 255, 255, 16);
-    constexpr ImU32 SHADOW_COL   = IM_COL32(0, 0, 0, 115);
-    constexpr ImU32 ALABASTER    = IM_COL32(242, 246, 252, 255);
-    constexpr ImU32 SLATE        = IM_COL32(130, 142, 166, 255);
-    constexpr ImU32 SLATE_DIM    = IM_COL32(66, 76, 96, 255);
-    constexpr ImU32 EMERALD      = IM_COL32(18, 229, 155, 255);
-    constexpr ImU32 EMERALD_DARK = IM_COL32(8, 38, 29, 255);
-    constexpr ImU32 AMBER        = IM_COL32(245, 176, 37, 255);
-    constexpr ImU32 AMBER_DARK   = IM_COL32(40, 29, 9, 255);
-    constexpr ImU32 ICE_CYAN     = IM_COL32(76, 201, 240, 255);
-    constexpr ImU32 ROSE         = IM_COL32(255, 71, 111, 255);
+    constexpr ImU32 BG        = IM_COL32(10, 12, 16, 255);
+    constexpr ImU32 CARD      = IM_COL32(20, 24, 33, 255);
+    constexpr ImU32 CARD_ALT  = IM_COL32(28, 34, 46, 255);
+    constexpr ImU32 BORDER    = IM_COL32(255, 255, 255, 22);
+    constexpr ImU32 TEXT_PRI  = IM_COL32(245, 247, 252, 255);
+    constexpr ImU32 TEXT_SEC  = IM_COL32(142, 154, 178, 255);
+    constexpr ImU32 GREEN     = IM_COL32(24, 219, 147, 255);
+    constexpr ImU32 GREEN_BG  = IM_COL32(24, 219, 147, 34);
+    constexpr ImU32 AMBER     = IM_COL32(245, 176, 37, 255);
+    constexpr ImU32 AMBER_BG  = IM_COL32(245, 176, 37, 34);
+    constexpr ImU32 BLUE      = IM_COL32(72, 180, 255, 255);
+    constexpr ImU32 BLUE_BG   = IM_COL32(72, 180, 255, 34);
+    constexpr ImU32 RED       = IM_COL32(255, 78, 106, 255);
 }
 
 struct Node {
@@ -93,22 +89,15 @@ static std::mutex g_stateMtx;
 static std::vector<Node> g_nodes;
 static int g_activeIdx = -1;
 static VpnState g_vpnState = VpnState::Idle;
-static std::string g_statusMsg = "READY TO PROBE";
+static std::string g_statusMsg = "Tap Connect to start";
 static std::atomic<bool> g_isSyncing{false};
 static std::atomic<bool> g_isProbing{false};
 static std::atomic<int> g_probedCount{0};
 static std::atomic<int> g_probeTotal{0};
 static std::atomic<int64_t> g_rxRate{0};
 static std::atomic<int64_t> g_txRate{0};
-static std::deque<float> g_rxHist(36, 0.0f);
-static std::deque<float> g_txHist(36, 0.0f);
 
-static int g_activeTab = 0;
-static int g_nodeFilter = 0;
-static float g_tabPillPos = 0.0f;
-static float g_connectBlend = 0.0f;
-static float g_probeBlend = 0.0f;
-static float g_shakeWave = 0.0f;
+static int g_activeTab = 0; // 0=VPN, 1=SERVERS, 2=QR
 static float g_copyTimer = 0.0f;
 static float g_nodesScrollY = 0.0f;
 static float g_nodesScrollVel = 0.0f;
@@ -117,17 +106,6 @@ static bool g_draggingList = false;
 static bool g_dragMoved = false;
 
 static float clampf(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
-static float lerpf(float a, float b, float t) { return a + (b - a) * t; }
-static ImU32 withAlpha(ImU32 col, uint8_t a) { return (col & 0x00FFFFFF) | (uint32_t(a) << 24); }
-
-static ImU32 lerpColor(ImU32 c1, ImU32 c2, float t) {
-    t = clampf(t, 0.0f, 1.0f);
-    int r = (int)lerpf((c1 >> 0) & 0xFF, (c2 >> 0) & 0xFF, t);
-    int g = (int)lerpf((c1 >> 8) & 0xFF, (c2 >> 8) & 0xFF, t);
-    int b = (int)lerpf((c1 >> 16) & 0xFF, (c2 >> 16) & 0xFF, t);
-    int a = (int)lerpf((c1 >> 24) & 0xFF, (c2 >> 24) & 0xFF, t);
-    return IM_COL32(r, g, b, a);
-}
 
 static std::string sanitizeAscii(const std::string& in) {
     std::string out;
@@ -139,7 +117,7 @@ static std::string sanitizeAscii(const std::string& in) {
     if (s == std::string::npos) return "";
     size_t e = out.find_last_not_of(" -_|•");
     out = out.substr(s, e - s + 1);
-    if (out.size() > 24) out = out.substr(0, 24);
+    if (out.size() > 22) out = out.substr(0, 22);
     return out;
 }
 
@@ -154,10 +132,7 @@ static std::string urlDecode(const std::string& in) {
                 i += 2;
                 continue;
             }
-        } else if (in[i] == '+') {
-            out.push_back(' ');
-            continue;
-        }
+        } else if (in[i] == '+') { out.push_back(' '); continue; }
         out.push_back(in[i]);
     }
     return out;
@@ -236,10 +211,7 @@ static bool parseAuthority(const std::string& auth, std::string& host, int& port
         if (col != std::string::npos) {
             host = auth.substr(0, col);
             port = std::atoi(auth.substr(col + 1).c_str());
-        } else {
-            host = auth;
-            port = 443;
-        }
+        } else { host = auth; port = 443; }
     }
     return !host.empty() && port > 0 && port <= 65535;
 }
@@ -271,7 +243,7 @@ static bool parseNodeUri(const std::string& raw, Node& out) {
         out.q["path"] = jsonGetStr(dec, "path");
         out.q["sni"] = jsonGetStr(dec, "sni");
         out.q["fp"] = jsonGetStr(dec, "fp");
-        out.tag = (out.q["security"] == "tls") ? "TLS" : "RAW";
+        out.tag = (out.q["security"] == "tls") ? "TLS" : "TCP";
         if (out.remark.empty()) out.remark = out.host;
         return !out.host.empty() && out.port > 0 && !out.idOrPass.empty();
     }
@@ -338,7 +310,7 @@ static bool parseNodeUri(const std::string& raw, Node& out) {
         else if (net == "ws") out.tag = "WS";
         else if (net == "grpc") out.tag = "GRPC";
         else if (sec == "tls") out.tag = "TLS";
-        else out.tag = "RAW";
+        else out.tag = "TCP";
     } else if (scheme == "hy2" || scheme == "hysteria2") {
         out.proto = "HY2";
         out.tag = "QUIC";
@@ -349,8 +321,8 @@ static bool parseNodeUri(const std::string& raw, Node& out) {
         return false;
     }
 
-    if (out.remark.empty()) out.remark = out.proto + " • " + out.host;
-    if (out.remark.size() > 24) out.remark = out.remark.substr(0, 24);
+    if (out.remark.empty()) out.remark = out.proto + " " + out.host;
+    if (out.remark.size() > 22) out.remark = out.remark.substr(0, 22);
     return !out.idOrPass.empty();
 }
 
@@ -422,8 +394,8 @@ static std::string buildOutboundJson(const Node& n) {
     return ss.str();
 }
 
-static std::string buildXrayJson(const Node& n, bool fullTun) {
-    if (!fullTun) {
+static std::string buildXrayJson(const Node& n, bool fullSocks) {
+    if (!fullSocks) {
         return "{\"log\":{\"loglevel\":\"none\"},\"outbounds\":[" + buildOutboundJson(n) + "]}";
     }
     std::ostringstream ss;
@@ -435,8 +407,8 @@ static std::string buildXrayJson(const Node& n, bool fullTun) {
        << "\"dns\":{\"servers\":["
        << "{\"address\":\"217.218.127.127\",\"domains\":[\"geosite:ir\",\"regexp:.*\\\\.ir$\"],\"skipFallback\":true},"
        << "\"1.1.1.1\"],\"queryStrategy\":\"UseIPv4\"},"
-       << "\"inbounds\":[{\"tag\":\"tun-in\",\"port\":0,\"protocol\":\"tun\","
-       << "\"settings\":{\"name\":\"xray0\",\"MTU\":1500},"
+       << "\"inbounds\":[{\"tag\":\"socks-in\",\"port\":10808,\"listen\":\"127.0.0.1\",\"protocol\":\"socks\","
+       << "\"settings\":{\"auth\":\"noauth\",\"udp\":true,\"userLevel\":8},"
        << "\"sniffing\":{\"enabled\":true,\"destOverride\":[\"http\",\"tls\",\"quic\"],\"routeOnly\":false}}],"
        << "\"outbounds\":[" << buildOutboundJson(n)
        << ",{\"tag\":\"direct\",\"protocol\":\"freedom\",\"settings\":{\"domainStrategy\":\"UseIPv4\"}},"
@@ -448,7 +420,6 @@ static std::string buildXrayJson(const Node& n, bool fullTun) {
     return ss.str();
 }
 
-// -------------------- Safe UTF-16 JNI Bridge --------------------
 static jstring toJstring(JNIEnv* env, const std::string& utf8) {
     std::vector<jchar> utf16;
     utf16.reserve(utf8.size());
@@ -456,20 +427,12 @@ static jstring toJstring(JNIEnv* env, const std::string& utf8) {
         uint32_t cp = 0;
         unsigned char c = (unsigned char)utf8[i];
         if (c < 0x80) { cp = c; i += 1; }
-        else if ((c & 0xE0) == 0xC0 && i + 1 < utf8.size()) {
-            cp = ((c & 0x1F) << 6) | (utf8[i + 1] & 0x3F); i += 2;
-        } else if ((c & 0xF0) == 0xE0 && i + 2 < utf8.size()) {
-            cp = ((c & 0x0F) << 12) | ((utf8[i + 1] & 0x3F) << 6) | (utf8[i + 2] & 0x3F); i += 3;
-        } else if ((c & 0xF8) == 0xF0 && i + 3 < utf8.size()) {
-            cp = ((c & 0x07) << 18) | ((utf8[i + 1] & 0x3F) << 12) | ((utf8[i + 2] & 0x3F) << 6) | (utf8[i + 3] & 0x3F);
-            i += 4;
-        } else { cp = '?'; i += 1; }
+        else if ((c & 0xE0) == 0xC0 && i + 1 < utf8.size()) { cp = ((c & 0x1F) << 6) | (utf8[i + 1] & 0x3F); i += 2; }
+        else if ((c & 0xF0) == 0xE0 && i + 2 < utf8.size()) { cp = ((c & 0x0F) << 12) | ((utf8[i + 1] & 0x3F) << 6) | (utf8[i + 2] & 0x3F); i += 3; }
+        else if ((c & 0xF8) == 0xF0 && i + 3 < utf8.size()) { cp = ((c & 0x07) << 18) | ((utf8[i + 1] & 0x3F) << 12) | ((utf8[i + 2] & 0x3F) << 6) | (utf8[i + 3] & 0x3F); i += 4; }
+        else { cp = '?'; i += 1; }
         if (cp <= 0xFFFF) utf16.push_back((jchar)cp);
-        else {
-            cp -= 0x10000;
-            utf16.push_back((jchar)(0xD800 + (cp >> 10)));
-            utf16.push_back((jchar)(0xDC00 + (cp & 0x3FF)));
-        }
+        else { cp -= 0x10000; utf16.push_back((jchar)(0xD800 + (cp >> 10))); utf16.push_back((jchar)(0xDC00 + (cp & 0x3FF))); }
     }
     return env->NewString(utf16.data(), (jsize)utf16.size());
 }
@@ -552,7 +515,6 @@ static std::string jniFilesPath() {
     return out;
 }
 
-// -------------------- Fast 2-Stage ISP Prober --------------------
 static int tcpProbeMs(const std::string& host, int port, int timeoutMs) {
     struct addrinfo hints{};
     hints.ai_family = AF_UNSPEC;
@@ -569,9 +531,8 @@ static int tcpProbeMs(const std::string& host, int port, int timeoutMs) {
         int flags = fcntl(fd, F_GETFL, 0);
         fcntl(fd, F_SETFL, flags | O_NONBLOCK);
         int rc = connect(fd, res->ai_addr, res->ai_addrlen);
-        if (rc == 0) {
-            best = 1;
-        } else if (errno == EINPROGRESS) {
+        if (rc == 0) best = 1;
+        else if (errno == EINPROGRESS) {
             struct pollfd pfd{ fd, POLLOUT, 0 };
             if (poll(&pfd, 1, timeoutMs) > 0 && (pfd.revents & POLLOUT)) {
                 int err = 0; socklen_t len = sizeof(err);
@@ -596,7 +557,7 @@ static void connectIndex(int idx, bool isSwitch) {
         g_activeIdx = idx;
         target = g_nodes[idx];
         g_vpnState = VpnState::Connecting;
-        g_statusMsg = "LINKING " + target.remark;
+        g_statusMsg = "Connecting to " + target.remark;
     }
     std::string lbl = target.remark + " (" + std::to_string(target.delayMs < 9999 ? target.delayMs : 0) + "ms)";
     jniStartOrSwitchVpn(buildXrayJson(target, true), lbl, isSwitch);
@@ -607,7 +568,7 @@ static void syncAndProbeAsync(bool autoConnectAfter) {
     std::thread([autoConnectAfter]() {
         {
             std::lock_guard<std::mutex> lk(g_stateMtx);
-            g_statusMsg = "FETCHING GITHUB SERVER...";
+            g_statusMsg = "Fetching server list...";
         }
         std::string repo = SHAHAB_REPO;
         std::string urls[2] = {
@@ -615,21 +576,12 @@ static void syncAndProbeAsync(bool autoConnectAfter) {
             "https://raw.githubusercontent.com/" + repo + "/main/dist/nodes.txt"
         };
         std::string payload;
-        for (const auto& u : urls) {
-            payload = jniFetchUrl(u);
-            if (!payload.empty()) break;
-        }
+        for (const auto& u : urls) { payload = jniFetchUrl(u); if (!payload.empty()) break; }
         std::string cacheFile = jniFilesPath() + "/nodes_cache.txt";
-        if (!payload.empty()) {
-            std::ofstream ofs(cacheFile);
-            ofs << payload;
-        } else {
+        if (!payload.empty()) { std::ofstream ofs(cacheFile); ofs << payload; }
+        else {
             std::ifstream ifs(cacheFile);
-            if (ifs.good()) {
-                std::ostringstream ss;
-                ss << ifs.rdbuf();
-                payload = ss.str();
-            }
+            if (ifs.good()) { std::ostringstream ss; ss << ifs.rdbuf(); payload = ss.str(); }
         }
         std::vector<Node> parsed;
         std::stringstream ss(payload);
@@ -641,19 +593,18 @@ static void syncAndProbeAsync(bool autoConnectAfter) {
         }
         if (parsed.empty()) {
             std::lock_guard<std::mutex> lk(g_stateMtx);
-            g_statusMsg = "NO SERVERS FOUND";
+            g_statusMsg = "No servers reachable";
             g_isSyncing = false;
             return;
         }
 
-        // Stage 1: Instant 32-thread TCP pre-filter (1.0s timeout)
         g_isProbing = true;
         g_probedCount = 0;
         g_probeTotal = (int)parsed.size();
         {
             std::lock_guard<std::mutex> lk(g_stateMtx);
             g_nodes = parsed;
-            g_statusMsg = "FAST TCP SCAN...";
+            g_statusMsg = "Fast checking servers...";
         }
 
         std::atomic<size_t> c1{0};
@@ -663,7 +614,7 @@ static void syncAndProbeAsync(bool autoConnectAfter) {
                 while (true) {
                     size_t i = c1.fetch_add(1);
                     if (i >= parsed.size()) break;
-                    parsed[i].tcpMs = (parsed[i].proto == "HY2") ? 80 : tcpProbeMs(parsed[i].host, parsed[i].port, 950);
+                    parsed[i].tcpMs = (parsed[i].proto == "HY2") ? 80 : tcpProbeMs(parsed[i].host, parsed[i].port, 900);
                     g_probedCount.fetch_add(1);
                 }
             });
@@ -672,17 +623,16 @@ static void syncAndProbeAsync(bool autoConnectAfter) {
 
         std::sort(parsed.begin(), parsed.end(), [](const Node& a, const Node& b) { return a.tcpMs < b.tcpMs; });
 
-        // Stage 2: Deep Xray HTTP-204 verification on ONLY top 20 TCP-alive nodes (12 threads)
         int topN = 0;
-        for (const auto& n : parsed) if (n.tcpMs < 9999 && topN < 20) ++topN;
-        if (topN == 0) topN = std::min(12, (int)parsed.size());
+        for (const auto& n : parsed) if (n.tcpMs < 9999 && topN < 18) ++topN;
+        if (topN == 0) topN = std::min(10, (int)parsed.size());
 
         g_probedCount = 0;
         g_probeTotal = topN;
         {
             std::lock_guard<std::mutex> lk(g_stateMtx);
             g_nodes = parsed;
-            g_statusMsg = "VERIFYING TOP " + std::to_string(topN) + " NODES...";
+            g_statusMsg = "Testing top " + std::to_string(topN) + " speeds...";
         }
 
         std::atomic<int> c2{0};
@@ -694,7 +644,7 @@ static void syncAndProbeAsync(bool autoConnectAfter) {
                     if (i >= topN) break;
                     long d = jniMeasureDelay(buildXrayJson(parsed[i], false));
                     parsed[i].tested = true;
-                    parsed[i].delayMs = (d > 0 && d < 5000) ? (int)d : 9999;
+                    parsed[i].delayMs = (d > 0 && d < 4500) ? (int)d : 9999;
                     g_probedCount.fetch_add(1);
                 }
             });
@@ -713,9 +663,9 @@ static void syncAndProbeAsync(bool autoConnectAfter) {
             if (!g_nodes.empty() && g_nodes[0].delayMs < 9999) {
                 g_activeIdx = 0;
                 hasHealthy = true;
-                if (!autoConnectAfter) g_statusMsg = "FASTEST: " + std::to_string(g_nodes[0].delayMs) + " MS";
+                if (!autoConnectAfter) g_statusMsg = "Best server ready (" + std::to_string(g_nodes[0].delayMs) + " ms)";
             } else {
-                g_statusMsg = "NO ROUTE RESPONDED";
+                g_statusMsg = "No working server found";
             }
         }
         g_isProbing = false;
@@ -737,7 +687,6 @@ Java_ir_shahab_stealth_ShahabHost_onNativeShake(JNIEnv*, jclass) {
                 if (g_nodes[cand].delayMs < 9999) { nextIdx = cand; break; }
             }
             if (nextIdx == -1) nextIdx = (g_activeIdx + 1) % n;
-            g_shakeWave = 1.0f;
         }
         if (nextIdx >= 0) connectIndex(nextIdx, true);
     }).detach();
@@ -758,12 +707,9 @@ extern "C" JNIEXPORT void JNICALL
 Java_ir_shahab_stealth_ShahabHost_onNativeTraffic(JNIEnv*, jclass, jlong rxRate, jlong txRate) {
     g_rxRate = rxRate;
     g_txRate = txRate;
-    std::lock_guard<std::mutex> lk(g_stateMtx);
-    g_rxHist.pop_front(); g_rxHist.push_back((float)rxRate / 1024.0f);
-    g_txHist.pop_front(); g_txHist.push_back((float)txRate / 1024.0f);
 }
 
-// -------------------- Clean Studio Drawing Primitives --------------------
+// -------------------- Bold, Readable, Minimalist UI --------------------
 static std::string fmtRate(int64_t bps) {
     char buf[32];
     if (bps >= 1048576) snprintf(buf, sizeof(buf), "%.1f MB/s", bps / 1048576.0);
@@ -771,294 +717,144 @@ static std::string fmtRate(int64_t bps) {
     return buf;
 }
 
-static void drawCard(ImDrawList* dl, ImVec2 a, ImVec2 b, float r, ImU32 fill, ImU32 rim = Pal::RIM_LIGHT) {
-    dl->AddRectFilled(ImVec2(a.x, a.y + 4), ImVec2(b.x, b.y + 6), Pal::SHADOW_COL, r);
-    dl->AddRectFilled(a, b, fill, r);
-    dl->AddRect(a, b, Pal::BORDER_DIM, r, 0, 1.0f);
-    dl->AddLine(ImVec2(a.x + r, a.y + 1.0f), ImVec2(b.x - r, a.y + 1.0f), rim, 1.1f);
+static void drawTxt(ImDrawList* dl, ImFont* f, ImVec2 p, ImU32 c, const char* s) {
+    dl->AddText(f ? f : ImGui::GetFont(), f ? f->FontSize : ImGui::GetFontSize(), p, c, s);
 }
 
-static void drawTextFont(ImDrawList* dl, ImFont* f, ImVec2 pos, ImU32 col, const char* txt) {
-    dl->AddText(f ? f : ImGui::GetFont(), f ? f->FontSize : ImGui::GetFontSize(), pos, col, txt);
+static ImVec2 szTxt(ImFont* f, const char* s) {
+    return f ? f->CalcTextSizeA(f->FontSize, FLT_MAX, 0.0f, s) : ImGui::CalcTextSize(s);
 }
 
-static ImVec2 calcTextFont(ImFont* f, const char* txt) {
-    return f ? f->CalcTextSizeA(f->FontSize, FLT_MAX, 0.0f, txt) : ImGui::CalcTextSize(txt);
-}
-
-static float drawPillRight(ImDrawList* dl, float rightX, float y, const char* txt, ImU32 fg, ImU32 bg, float s) {
-    ImVec2 sz = calcTextFont(g_fMicro, txt);
-    float px = 10.0f * s, py = 5.0f * s;
-    float w = sz.x + px * 2, h = sz.y + py * 2;
-    ImVec2 a(rightX - w, y), b(rightX, y + h);
-    dl->AddRectFilled(a, b, bg, h * 0.5f);
-    dl->AddRect(a, b, withAlpha(fg, 85), h * 0.5f, 0, 1.0f);
-    drawTextFont(dl, g_fMicro, ImVec2(a.x + px, a.y + py), fg, txt);
-    return a.x;
-}
-
-static void drawPillLeft(ImDrawList* dl, ImVec2 pos, const char* txt, ImU32 fg, ImU32 bg, float s) {
-    ImVec2 sz = calcTextFont(g_fMicro, txt);
-    float px = 9.0f * s, py = 4.0f * s;
-    ImVec2 b(pos.x + sz.x + px * 2, pos.y + sz.y + py * 2);
-    dl->AddRectFilled(pos, b, bg, (b.y - pos.y) * 0.5f);
-    dl->AddRect(pos, b, withAlpha(fg, 85), (b.y - pos.y) * 0.5f, 0, 1.0f);
-    drawTextFont(dl, g_fMicro, ImVec2(pos.x + px, pos.y + py), fg, txt);
-}
-
-static void drawShahabEmblem(ImDrawList* dl, ImVec2 c, float r, ImU32 col) {
-    ImVec2 pts[4] = { ImVec2(c.x, c.y - r), ImVec2(c.x + r * 0.72f, c.y), ImVec2(c.x, c.y + r), ImVec2(c.x - r * 0.72f, c.y) };
-    dl->AddConvexPolyFilled(pts, 4, col);
-    float ir = r * 0.45f;
-    ImVec2 ipts[4] = { ImVec2(c.x, c.y - ir), ImVec2(c.x + ir * 0.72f, c.y), ImVec2(c.x, c.y + ir), ImVec2(c.x - ir * 0.72f, c.y) };
-    dl->AddConvexPolyFilled(ipts, 4, Pal::VOID_TOP);
-    dl->AddCircleFilled(c, r * 0.16f, Pal::ALABASTER, 12);
-}
-
-static void drawSignalBars(ImDrawList* dl, ImVec2 bl, int delayMs, bool tested, float s) {
-    int bars = 0; ImU32 col = Pal::SLATE_DIM;
+static void drawBars(ImDrawList* dl, ImVec2 bl, int delayMs, bool tested, float dp) {
+    int bars = 0; ImU32 col = Pal::TEXT_SEC;
     if (tested && delayMs < 9999) {
-        if (delayMs < 240) { bars = 4; col = Pal::EMERALD; }
-        else if (delayMs < 500) { bars = 3; col = Pal::EMERALD; }
-        else if (delayMs < 950) { bars = 2; col = Pal::AMBER; }
-        else { bars = 1; col = Pal::ROSE; }
+        if (delayMs < 250) { bars = 4; col = Pal::GREEN; }
+        else if (delayMs < 550) { bars = 3; col = Pal::GREEN; }
+        else if (delayMs < 1000) { bars = 2; col = Pal::AMBER; }
+        else { bars = 1; col = Pal::RED; }
     }
-    float bw = 3.2f * s, gap = 2.6f * s;
+    float bw = 4.0f * dp, gap = 3.0f * dp;
     for (int i = 0; i < 4; ++i) {
-        float bh = (4.5f + i * 3.2f) * s;
+        float bh = (6.0f + i * 4.0f) * dp;
         ImVec2 p0(bl.x + i * (bw + gap), bl.y - bh);
-        dl->AddRectFilled(p0, ImVec2(p0.x + bw, bl.y), (i < bars) ? col : Pal::SLATE_DIM, 1.5f);
+        dl->AddRectFilled(p0, ImVec2(p0.x + bw, bl.y), (i < bars) ? col : IM_COL32(60, 68, 86, 255), 2.0f * dp);
     }
-}
-
-static void drawNavIcon(ImDrawList* dl, int idx, ImVec2 c, float r, ImU32 col) {
-    if (idx == 0) {
-        dl->AddCircle(c, r * 0.78f, col, 24, 1.8f);
-        dl->AddCircleFilled(c, r * 0.24f, col, 12);
-        dl->AddLine(ImVec2(c.x - r, c.y), ImVec2(c.x - r * 0.48f, c.y), col, 1.8f);
-        dl->AddLine(ImVec2(c.x + r * 0.48f, c.y), ImVec2(c.x + r, c.y), col, 1.8f);
-    } else if (idx == 1) {
-        for (int k = -1; k <= 1; ++k) {
-            float y = c.y + k * r * 0.54f;
-            dl->AddRect(ImVec2(c.x - r * 0.8f, y - r * 0.17f), ImVec2(c.x + r * 0.8f, y + r * 0.17f), col, 3.0f, 0, 1.6f);
-        }
-    } else {
-        float d = r * 0.72f, b = r * 0.34f;
-        dl->AddRect(ImVec2(c.x - d, c.y - d), ImVec2(c.x - d + b * 2, c.y - d + b * 2), col, 2.0f, 0, 1.6f);
-        dl->AddRect(ImVec2(c.x + d - b * 2, c.y - d), ImVec2(c.x + d, c.y - d + b * 2), col, 2.0f, 0, 1.6f);
-        dl->AddRect(ImVec2(c.x - d, c.y + d - b * 2), ImVec2(c.x - d + b * 2, c.y + d), col, 2.0f, 0, 1.6f);
-        dl->AddRectFilled(ImVec2(c.x + d - b * 1.6f, c.y + d - b * 1.6f), ImVec2(c.x + d, c.y + d), col, 2.0f);
-    }
-}
-
-static void drawHeroHorizon(ImDrawList* dl, ImVec2 tl, ImVec2 br, float t,
-                            const std::vector<Node>& nodes, int activeIdx, VpnState st, float s) {
-    ImVec2 c((tl.x + br.x) * 0.5f, lerpf(tl.y, br.y, 0.58f));
-    float rx = (br.x - tl.x) * 0.43f, ry = (br.y - tl.y) * 0.34f;
-
-    ImU32 accent = lerpColor(Pal::SLATE, Pal::EMERALD, g_connectBlend);
-    if (g_probeBlend > 0.1f) accent = lerpColor(accent, Pal::AMBER, g_probeBlend);
-    if (st == VpnState::Error) accent = Pal::ROSE;
-
-    // Clean crisp elliptical horizon lines (NO muddy filled circle!)
-    for (int ring = 1; ring <= 3; ++ring) {
-        float k = ring / 3.0f;
-        dl->PathClear();
-        for (int i = 0; i <= 48; ++i) {
-            float a = (float)i / 48.0f * 6.28318f;
-            dl->PathLineTo(ImVec2(c.x + cosf(a) * rx * k, c.y + sinf(a) * ry * k));
-        }
-        dl->PathStroke(withAlpha(accent, (uint8_t)(ring == 3 ? 52 : 24)), 0, 1.1f);
-    }
-    dl->AddLine(ImVec2(c.x - rx, c.y), ImVec2(c.x + rx, c.y), withAlpha(Pal::SLATE, 28), 1.0f);
-
-    if (g_probeBlend > 0.05f) {
-        float ang = t * 3.4f;
-        ImVec2 tip(c.x + cosf(ang) * rx, c.y + sinf(ang) * ry);
-        ImVec2 tip2(c.x + cosf(ang - 0.35f) * rx, c.y + sinf(ang - 0.35f) * ry);
-        dl->AddTriangleFilled(c, tip2, tip, withAlpha(Pal::AMBER, (uint8_t)(40 * g_probeBlend)));
-        dl->AddLine(c, tip, withAlpha(Pal::AMBER, (uint8_t)(165 * g_probeBlend)), 1.5f);
-    }
-
-    int maxDots = std::min(28, (int)nodes.size());
-    for (int i = 0; i < maxDots; ++i) {
-        float a = i * 2.39996f + t * 0.10f;
-        float rad = (i == activeIdx) ? 0.0f : (0.34f + 0.62f * ((i * 37 % 100) / 100.0f));
-        ImVec2 p(c.x + cosf(a) * rx * rad, c.y + sinf(a) * ry * rad);
-        ImU32 dcol = Pal::SLATE_DIM;
-        if (nodes[i].tested) {
-            dcol = (nodes[i].delayMs < 450) ? Pal::EMERALD :
-                   (nodes[i].delayMs < 9999 ? Pal::AMBER : withAlpha(Pal::ROSE, 80));
-        } else if (nodes[i].tcpMs < 9999) {
-            dcol = withAlpha(Pal::ICE_CYAN, 140);
-        }
-        if (i == activeIdx) {
-            dl->AddCircle(p, 13.0f * s, withAlpha(accent, 145), 24, 1.4f);
-            dl->AddCircleFilled(p, 4.0f * s, accent, 12);
-        } else {
-            dl->AddCircleFilled(p, 2.2f * s, dcol, 8);
-        }
-    }
-
-    if (g_shakeWave > 0.01f) {
-        float prog = 1.0f - g_shakeWave;
-        dl->AddCircle(c, rx * (0.15f + prog * 0.90f), withAlpha(Pal::ICE_CYAN, (uint8_t)(210 * g_shakeWave)), 48, 2.5f);
-    }
-
-    char heroStr[32] = "READY", subStr[48] = "TAP CONNECT BELOW";
-    if (g_isProbing.load() || g_isSyncing.load()) {
-        int tot = g_probeTotal.load();
-        if (tot > 0) snprintf(heroStr, sizeof(heroStr), "%d/%d", g_probedCount.load(), tot);
-        else snprintf(heroStr, sizeof(heroStr), "SYNC");
-        snprintf(subStr, sizeof(subStr), "TESTING YOUR ISP");
-    } else if (st == VpnState::Connecting) {
-        snprintf(heroStr, sizeof(heroStr), "LINK");
-        snprintf(subStr, sizeof(subStr), "ESTABLISHING TUNNEL");
-    } else if (st == VpnState::Connected && activeIdx >= 0 && activeIdx < (int)nodes.size()) {
-        int ms = nodes[activeIdx].delayMs;
-        if (ms < 9999) snprintf(heroStr, sizeof(heroStr), "%d MS", ms);
-        else snprintf(heroStr, sizeof(heroStr), "LIVE");
-        snprintf(subStr, sizeof(subStr), "PROTECTED • SHAKE TO HOP");
-    } else if (activeIdx >= 0 && activeIdx < (int)nodes.size() && nodes[activeIdx].delayMs < 9999) {
-        snprintf(heroStr, sizeof(heroStr), "%d MS", nodes[activeIdx].delayMs);
-        snprintf(subStr, sizeof(subStr), "FASTEST NODE LOCKED");
-    }
-
-    ImVec2 hsz = calcTextFont(g_fHero, heroStr);
-    ImVec2 ssz = calcTextFont(g_fMicro, subStr);
-    drawTextFont(dl, g_fHero, ImVec2(c.x - hsz.x * 0.5f, tl.y + 2 * s), Pal::ALABASTER, heroStr);
-    drawTextFont(dl, g_fMicro, ImVec2(c.x - ssz.x * 0.5f, tl.y + 4 * s + hsz.y), accent, subStr);
 }
 
 static void renderShahabUI() {
     ImGuiIO& io = ImGui::GetIO();
     float W = io.DisplaySize.x, H = io.DisplaySize.y;
-    float s = g_dp * 0.42f;
+    float dp = g_dp; // Full native Android dp-to-px scale!
     float dt = clampf(io.DeltaTime, 0.001f, 0.05f);
-    float t = (float)ImGui::GetTime();
-
     if (g_copyTimer > 0.0f) g_copyTimer = std::max(0.0f, g_copyTimer - dt);
-    if (g_shakeWave > 0.0f) g_shakeWave = std::max(0.0f, g_shakeWave - dt * 1.4f);
 
     VpnState st;
     std::string status;
     std::vector<Node> nodes;
     int activeIdx;
-    std::deque<float> rxH, txH;
     {
         std::lock_guard<std::mutex> lk(g_stateMtx);
         st = g_vpnState; status = g_statusMsg;
         nodes = g_nodes; activeIdx = g_activeIdx;
-        rxH = g_rxHist; txH = g_txHist;
     }
-
-    float targetConnect = (st == VpnState::Connected) ? 1.0f : (st == VpnState::Connecting ? 0.5f : 0.0f);
-    float targetProbe = (g_isProbing.load() || g_isSyncing.load()) ? 1.0f : 0.0f;
-    g_connectBlend = lerpf(g_connectBlend, targetConnect, clampf(dt * 6.0f, 0.0f, 1.0f));
-    g_probeBlend   = lerpf(g_probeBlend, targetProbe, clampf(dt * 7.0f, 0.0f, 1.0f));
-    g_tabPillPos   = lerpf(g_tabPillPos, (float)g_activeTab, clampf(dt * 14.0f, 0.0f, 1.0f));
 
     ImGui::SetNextWindowPos(ImVec2(0, 0));
     ImGui::SetNextWindowSize(ImVec2(W, H));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, IM_COL32(0, 0, 0, 0));
-    ImGui::Begin("##ShahabStudio", nullptr,
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, Pal::BG);
+    ImGui::Begin("##ShahabMain", nullptr,
         ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoResize |
         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
 
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImU32 topBg = lerpColor(Pal::VOID_TOP, Pal::EMERALD_DARK, g_connectBlend * 0.55f);
-    if (g_probeBlend > 0.1f) topBg = lerpColor(topBg, Pal::AMBER_DARK, g_probeBlend * 0.45f);
-    dl->AddRectFilledMultiColor(ImVec2(0, 0), ImVec2(W, H * 0.44f), topBg, topBg, Pal::VOID_TOP, Pal::VOID_TOP);
-    dl->AddRectFilled(ImVec2(0, H * 0.44f), ImVec2(W, H), Pal::VOID_BOT);
+    float pad = 22.0f * dp;
+    float topY = 44.0f * dp;
 
-    float padX = 20.0f * s, topY = 44.0f * s;
-    drawShahabEmblem(dl, ImVec2(padX + 12 * s, topY + 12 * s), 11.0f * s, lerpColor(Pal::ICE_CYAN, Pal::EMERALD, g_connectBlend));
-    drawTextFont(dl, g_fTitle, ImVec2(padX + 32 * s, topY + 2 * s), Pal::ALABASTER, "SHAHAB");
+    // Header: SHAHAB + IR BYPASS badge
+    drawTxt(dl, g_fTitle, ImVec2(pad, topY), Pal::TEXT_PRI, "SHAHAB");
+    const char* irTxt = "IR DIRECT ON";
+    ImVec2 irSz = szTxt(g_fMicro, irTxt);
+    float pPadX = 12.0f * dp, pPadY = 6.0f * dp;
+    ImVec2 pillTL(W - pad - irSz.x - pPadX * 2, topY - 2 * dp);
+    ImVec2 pillBR(W - pad, topY - 2 * dp + irSz.y + pPadY * 2);
+    dl->AddRectFilled(pillTL, pillBR, Pal::GREEN_BG, 20.0f * dp);
+    drawTxt(dl, g_fMicro, ImVec2(pillTL.x + pPadX, pillTL.y + pPadY), Pal::GREEN, irTxt);
 
-    int healthyCount = 0;
-    for (const auto& n : nodes) if (n.delayMs < 9999) ++healthyCount;
-    char cntBuf[24];
-    snprintf(cntBuf, sizeof(cntBuf), "%d LIVE", healthyCount);
-    float leftEdge1 = drawPillRight(dl, W - padX, topY + 2 * s, cntBuf, Pal::ICE_CYAN, withAlpha(Pal::ICE_CYAN, 26), s);
-    drawPillRight(dl, leftEdge1 - 8.0f * s, topY + 2 * s, "IR DIRECT", Pal::EMERALD, withAlpha(Pal::EMERALD, 26), s);
+    float contentTop = topY + 52.0f * dp;
+    float dockH = 68.0f * dp;
+    float dockY = H - dockH - 28.0f * dp;
+    float contentBot = dockY - 18.0f * dp;
 
-    float contentTop = topY + 42.0f * s;
-    float dockH = 64.0f * s;
-    float dockY = H - dockH - 26.0f * s;
-    float contentBot = dockY - 14.0f * s;
-
+    // ==================== TAB 0: VPN ====================
     if (g_activeTab == 0) {
-        float avail = contentBot - contentTop;
-        float horizonH = avail * 0.32f;
-        drawHeroHorizon(dl, ImVec2(padX, contentTop), ImVec2(W - padX, contentTop + horizonH), t, nodes, activeIdx, st, s);
+        bool scanning = g_isProbing.load() || g_isSyncing.load();
+        ImU32 stateCol = Pal::TEXT_SEC;
+        const char* bigState = "DISCONNECTED";
+        if (scanning) { stateCol = Pal::AMBER; bigState = "SCANNING"; }
+        else if (st == VpnState::Connecting) { stateCol = Pal::AMBER; bigState = "CONNECTING"; }
+        else if (st == VpnState::Connected) { stateCol = Pal::GREEN; bigState = "PROTECTED"; }
+        else if (st == VpnState::Error) { stateCol = Pal::RED; bigState = "FAILED"; }
 
-        // Card 1: Active Server Route
-        float cardY = contentTop + horizonH + 10.0f * s, cardH = 92.0f * s;
-        drawCard(dl, ImVec2(padX, cardY), ImVec2(W - padX, cardY + cardH), 18.0f * s, Pal::SURF_1);
+        // Hero Section (Clean, bold, spacious)
+        float heroY = contentTop + (contentBot - contentTop) * 0.08f;
+        ImVec2 bsz = szTxt(g_fHero, bigState);
+        drawTxt(dl, g_fHero, ImVec2((W - bsz.x) * 0.5f, heroY), stateCol, bigState);
+
+        char subLine[64] = "";
+        if (scanning && g_probeTotal.load() > 0) {
+            snprintf(subLine, sizeof(subLine), "Checking %d / %d servers...", g_probedCount.load(), g_probeTotal.load());
+        } else if (st == VpnState::Connected && activeIdx >= 0 && activeIdx < (int)nodes.size()) {
+            snprintf(subLine, sizeof(subLine), "Down %s   |   Up %s",
+                     fmtRate(g_rxRate.load()).c_str(), fmtRate(g_txRate.load()).c_str());
+        } else {
+            snprintf(subLine, sizeof(subLine), "%s", status.c_str());
+        }
+        ImVec2 ssz = szTxt(g_fBody, subLine);
+        drawTxt(dl, g_fBody, ImVec2((W - ssz.x) * 0.5f, heroY + bsz.y + 12.0f * dp), Pal::TEXT_SEC, subLine);
+
+        // Single Clean Active Server Card
+        float cardH = 114.0f * dp;
+        float cardY = heroY + bsz.y + 62.0f * dp;
+        dl->AddRectFilled(ImVec2(pad, cardY), ImVec2(W - pad, cardY + cardH), Pal::CARD, 20.0f * dp);
+        dl->AddRect(ImVec2(pad, cardY), ImVec2(W - pad, cardY + cardH), Pal::BORDER, 20.0f * dp, 0, 1.5f);
+
         if (activeIdx >= 0 && activeIdx < (int)nodes.size()) {
             const Node& cur = nodes[activeIdx];
-            drawTextFont(dl, g_fTitle, ImVec2(padX + 16 * s, cardY + 12 * s), Pal::ALABASTER, cur.remark.c_str());
-            std::string hostLine = cur.host + ":" + std::to_string(cur.port);
-            if (hostLine.size() > 30) hostLine = hostLine.substr(0, 30);
-            drawTextFont(dl, g_fBody, ImVec2(padX + 16 * s, cardY + 38 * s), Pal::SLATE, hostLine.c_str());
-            drawPillLeft(dl, ImVec2(padX + 16 * s, cardY + 62 * s), cur.tag.c_str(), Pal::ICE_CYAN, withAlpha(Pal::ICE_CYAN, 26), s);
-            drawPillLeft(dl, ImVec2(padX + 94 * s, cardY + 62 * s), "SHAKE-HOP", Pal::SLATE, withAlpha(Pal::SLATE, 24), s);
-            drawSignalBars(dl, ImVec2(W - padX - 38 * s, cardY + 42 * s), cur.delayMs, cur.tested, s);
+            drawTxt(dl, g_fTitle, ImVec2(pad + 18 * dp, cardY + 18 * dp), Pal::TEXT_PRI, cur.remark.c_str());
+
+            std::string sub = cur.proto + " " + cur.tag + "  •  " + cur.host;
+            if (sub.size() > 28) sub = sub.substr(0, 28);
+            drawTxt(dl, g_fBody, ImVec2(pad + 18 * dp, cardY + 50 * dp), Pal::TEXT_SEC, sub.c_str());
+
+            char pingBuf[24];
+            if (cur.delayMs < 9999) snprintf(pingBuf, sizeof(pingBuf), "%d ms", cur.delayMs);
+            else snprintf(pingBuf, sizeof(pingBuf), "Ready");
+            ImU32 pCol = cur.delayMs < 450 ? Pal::GREEN : (cur.delayMs < 9999 ? Pal::AMBER : Pal::TEXT_SEC);
+            drawTxt(dl, g_fMicro, ImVec2(pad + 18 * dp, cardY + 80 * dp), pCol, pingBuf);
+
+            drawBars(dl, ImVec2(W - pad - 44 * dp, cardY + 56 * dp), cur.delayMs, cur.tested, dp);
         } else {
-            drawTextFont(dl, g_fBody, ImVec2(padX + 16 * s, cardY + 22 * s), Pal::SLATE, status.c_str());
-            drawPillLeft(dl, ImVec2(padX + 16 * s, cardY + 54 * s), "2-STAGE ISP TURBO", Pal::AMBER, withAlpha(Pal::AMBER, 26), s);
+            drawTxt(dl, g_fBody, ImVec2(pad + 18 * dp, cardY + 46 * dp), Pal::TEXT_SEC, "No server selected yet");
         }
 
-        // Card 2: Compact Live Waveform (Fixed proportional height!)
-        float waveY = cardY + cardH + 12.0f * s;
-        float waveH = 104.0f * s;
-        drawCard(dl, ImVec2(padX, waveY), ImVec2(W - padX, waveY + waveH), 18.0f * s, Pal::SURF_1);
-        std::string rxS = "DOWN " + fmtRate(g_rxRate.load());
-        std::string txS = "UP " + fmtRate(g_txRate.load());
-        drawTextFont(dl, g_fMicro, ImVec2(padX + 16 * s, waveY + 12 * s), Pal::EMERALD, rxS.c_str());
-        ImVec2 txSz = calcTextFont(g_fMicro, txS.c_str());
-        drawTextFont(dl, g_fMicro, ImVec2(W - padX - txSz.x - 16 * s, waveY + 12 * s), Pal::ICE_CYAN, txS.c_str());
+        // Thumb-Zone Controls
+        float secH = 54.0f * dp;
+        float priH = 66.0f * dp;
+        float secY = contentBot - secH;
+        float priY = secY - priH - 14.0f * dp;
 
-        float maxV = 24.0f;
-        for (float v : rxH) maxV = std::max(maxV, v);
-        for (float v : txH) maxV = std::max(maxV, v);
-        float gx0 = padX + 14 * s, gx1 = W - padX - 14 * s, gy0 = waveY + 34 * s, gy1 = waveY + waveH - 12 * s;
-        dl->AddLine(ImVec2(gx0, gy1), ImVec2(gx1, gy1), Pal::BORDER_DIM, 1.0f);
-        for (size_t i = 1; i < rxH.size(); ++i) {
-            float x0 = gx0 + (gx1 - gx0) * ((float)(i - 1) / (rxH.size() - 1));
-            float x1 = gx0 + (gx1 - gx0) * ((float)i / (rxH.size() - 1));
-            float y0 = gy1 - (gy1 - gy0) * clampf(rxH[i - 1] / maxV, 0.0f, 1.0f);
-            float y1 = gy1 - (gy1 - gy0) * clampf(rxH[i] / maxV, 0.0f, 1.0f);
-            dl->AddQuadFilled(ImVec2(x0, y0), ImVec2(x1, y1), ImVec2(x1, gy1), ImVec2(x0, gy1), withAlpha(Pal::EMERALD, 34));
-            dl->AddLine(ImVec2(x0, y0), ImVec2(x1, y1), Pal::EMERALD, 2.2f);
-            float uy0 = gy1 - (gy1 - gy0) * clampf(txH[i - 1] / maxV, 0.0f, 1.0f);
-            float uy1 = gy1 - (gy1 - gy0) * clampf(txH[i] / maxV, 0.0f, 1.0f);
-            dl->AddLine(ImVec2(x0, uy0), ImVec2(x1, uy1), withAlpha(Pal::ICE_CYAN, 200), 1.6f);
-        }
+        ImU32 priBg = (st == VpnState::Connected) ? Pal::GREEN : (scanning || st == VpnState::Connecting ? Pal::AMBER : Pal::TEXT_PRI);
+        const char* priLbl = "CONNECT FASTEST";
+        if (scanning) priLbl = "TESTING SERVERS...";
+        else if (st == VpnState::Connecting) priLbl = "CONNECTING...";
+        else if (st == VpnState::Connected) priLbl = "DISCONNECT";
 
-        // Ergonomic Action Deck (Positioned cleanly in Thumb Zone)
-        float utilH = 46.0f * s, mainH = 58.0f * s;
-        float utilY = contentBot - utilH;
-        float mainY = utilY - mainH - 12.0f * s;
-
-        ImGui::SetCursorScreenPos(ImVec2(padX, mainY));
-        bool clickedMain = ImGui::InvisibleButton("##EngagePill", ImVec2(W - padX * 2, mainH));
-        float inset = ImGui::IsItemActive() ? 2.5f * s : 0.0f;
-
-        ImU32 btnBg = lerpColor(Pal::ALABASTER, Pal::EMERALD, g_connectBlend);
-        if (g_probeBlend > 0.2f || st == VpnState::Connecting) btnBg = Pal::AMBER;
-        dl->AddRectFilled(ImVec2(padX + inset, mainY + inset), ImVec2(W - padX - inset, mainY + mainH - inset), btnBg, 18.0f * s);
-
-        const char* btnLabel = "CONNECT FASTEST";
-        if (g_isProbing.load() || g_isSyncing.load()) btnLabel = "FAST SCANNING...";
-        else if (st == VpnState::Connecting) btnLabel = "LINKING TUNNEL...";
-        else if (st == VpnState::Connected) btnLabel = "SECURED • TAP TO STOP";
-        ImVec2 blsz = calcTextFont(g_fTitle, btnLabel);
-        drawTextFont(dl, g_fTitle, ImVec2((W - blsz.x) * 0.5f, mainY + (mainH - blsz.y) * 0.5f), Pal::VOID_TOP, btnLabel);
-
-        if (clickedMain) {
+        dl->AddRectFilled(ImVec2(pad, priY), ImVec2(W - pad, priY + priH), priBg, 18.0f * dp);
+        ImVec2 plsz = szTxt(g_fTitle, priLbl);
+        drawTxt(dl, g_fTitle, ImVec2((W - plsz.x) * 0.5f, priY + (priH - plsz.y) * 0.5f), Pal::BG, priLbl);
+        ImGui::SetCursorScreenPos(ImVec2(pad, priY));
+        if (ImGui::InvisibleButton("##MainBtn", ImVec2(W - pad * 2, priH))) {
             if (st == VpnState::Connected || st == VpnState::Connecting) jniStopVpn();
             else if (!g_isSyncing.load()) {
                 if (!nodes.empty() && activeIdx >= 0 && activeIdx < (int)nodes.size() && nodes[activeIdx].delayMs < 9999)
@@ -1067,163 +863,129 @@ static void renderShahabUI() {
             }
         }
 
-        float halfW = (W - padX * 2 - 10.0f * s) * 0.5f;
-        ImGui::SetCursorScreenPos(ImVec2(padX, utilY));
-        bool clickedHop = ImGui::InvisibleButton("##HopBtn", ImVec2(halfW, utilH));
-        drawCard(dl, ImVec2(padX, utilY), ImVec2(padX + halfW, utilY + utilH), 14.0f * s, Pal::SURF_2);
-        ImVec2 hlsz = calcTextFont(g_fMicro, ">> HOP NEXT");
-        drawTextFont(dl, g_fMicro, ImVec2(padX + (halfW - hlsz.x) * 0.5f, utilY + (utilH - hlsz.y) * 0.5f), Pal::ICE_CYAN, ">> HOP NEXT");
-        if (clickedHop && !nodes.empty()) {
-            g_shakeWave = 1.0f;
+        // Secondary Row: NEXT SERVER & RE-SCAN
+        float halfW = (W - pad * 2 - 12.0f * dp) * 0.5f;
+        dl->AddRectFilled(ImVec2(pad, secY), ImVec2(pad + halfW, secY + secH), Pal::CARD_ALT, 16.0f * dp);
+        ImVec2 nsz = szTxt(g_fBody, "NEXT SERVER");
+        drawTxt(dl, g_fBody, ImVec2(pad + (halfW - nsz.x) * 0.5f, secY + (secH - nsz.y) * 0.5f), Pal::BLUE, "NEXT SERVER");
+        ImGui::SetCursorScreenPos(ImVec2(pad, secY));
+        if (ImGui::InvisibleButton("##NextBtn", ImVec2(halfW, secH)) && !nodes.empty()) {
             connectIndex((activeIdx + 1) % (int)nodes.size(), st == VpnState::Connected);
         }
 
-        float rx2 = padX + halfW + 10.0f * s;
-        ImGui::SetCursorScreenPos(ImVec2(rx2, utilY));
-        bool clickedSync = ImGui::InvisibleButton("##SyncBtn", ImVec2(halfW, utilH));
-        drawCard(dl, ImVec2(rx2, utilY), ImVec2(rx2 + halfW, utilY + utilH), 14.0f * s, Pal::SURF_2);
-        const char* stxt = g_isSyncing.load() ? "PROBING..." : "RE-PROBE FAST";
-        ImVec2 ssz = calcTextFont(g_fMicro, stxt);
-        drawTextFont(dl, g_fMicro, ImVec2(rx2 + (halfW - ssz.x) * 0.5f, utilY + (utilH - ssz.y) * 0.5f), Pal::ALABASTER, stxt);
-        if (clickedSync) syncAndProbeAsync(false);
-    } else if (g_activeTab == 1) {
-        const char* fnames[4] = { "ALL", "REALITY", "HY2", "FAST" };
-        float fw = (W - padX * 2 - 18 * s) / 4.0f, fy = contentTop + 4 * s;
-        for (int i = 0; i < 4; ++i) {
-            float fx = padX + i * (fw + 6 * s);
-            bool sel = (g_nodeFilter == i);
-            dl->AddRectFilled(ImVec2(fx, fy), ImVec2(fx + fw, fy + 32 * s), sel ? withAlpha(Pal::ICE_CYAN, 36) : Pal::SURF_1, 12.0f * s);
-            dl->AddRect(ImVec2(fx, fy), ImVec2(fx + fw, fy + 32 * s), sel ? Pal::ICE_CYAN : Pal::BORDER_DIM, 12.0f * s, 0, 1.0f);
-            ImVec2 tsz = calcTextFont(g_fMicro, fnames[i]);
-            drawTextFont(dl, g_fMicro, ImVec2(fx + (fw - tsz.x) * 0.5f, fy + (32 * s - tsz.y) * 0.5f), sel ? Pal::ICE_CYAN : Pal::SLATE, fnames[i]);
-            ImGui::SetCursorScreenPos(ImVec2(fx, fy));
-            ImGui::PushID(400 + i);
-            if (ImGui::InvisibleButton("##Flt", ImVec2(fw, 32 * s))) { g_nodeFilter = i; g_nodesScrollY = 0; g_nodesScrollVel = 0; }
-            ImGui::PopID();
-        }
-
-        std::vector<int> filtered;
-        for (int i = 0; i < (int)nodes.size(); ++i) {
-            if (g_nodeFilter == 1 && nodes[i].tag != "REALITY") continue;
-            if (g_nodeFilter == 2 && nodes[i].proto != "HY2") continue;
-            if (g_nodeFilter == 3 && (!nodes[i].tested || nodes[i].delayMs >= 500)) continue;
-            filtered.push_back(i);
-        }
-
-        float listTop = fy + 44 * s, rowH = 68.0f * s, rowGap = 10.0f * s, viewH = contentBot - listTop;
-        float totalH = filtered.empty() ? 0.0f : filtered.size() * (rowH + rowGap) - rowGap;
+        float rx2 = pad + halfW + 12.0f * dp;
+        dl->AddRectFilled(ImVec2(rx2, secY), ImVec2(rx2 + halfW, secY + secH), Pal::CARD_ALT, 16.0f * dp);
+        const char* rTxt = scanning ? "SCANNING..." : "FAST RE-SCAN";
+        ImVec2 rsz = szTxt(g_fBody, rTxt);
+        drawTxt(dl, g_fBody, ImVec2(rx2 + (halfW - rsz.x) * 0.5f, secY + (secH - rsz.y) * 0.5f), Pal::TEXT_PRI, rTxt);
+        ImGui::SetCursorScreenPos(ImVec2(rx2, secY));
+        if (ImGui::InvisibleButton("##ScanBtn", ImVec2(halfW, secH))) syncAndProbeAsync(false);
+    }
+    // ==================== TAB 1: SERVERS ====================
+    else if (g_activeTab == 1) {
+        float rowH = 78.0f * dp, rowGap = 12.0f * dp;
+        float viewH = contentBot - contentTop;
+        float totalH = nodes.empty() ? 0.0f : nodes.size() * (rowH + rowGap) - rowGap;
         float maxScroll = std::max(0.0f, totalH - viewH);
 
         ImVec2 mpos = io.MousePos;
-        bool inList = (mpos.x >= padX && mpos.x <= W - padX && mpos.y >= listTop && mpos.y <= contentBot);
+        bool inList = (mpos.x >= pad && mpos.x <= W - pad && mpos.y >= contentTop && mpos.y <= contentBot);
         if (ImGui::IsMouseClicked(0) && inList) { g_draggingList = true; g_dragMoved = false; g_dragStart = mpos; g_nodesScrollVel = 0.0f; }
-        int tappedOrigIdx = -1;
+        int tappedIdx = -1;
         if (g_draggingList && ImGui::IsMouseDown(0)) {
-            if (fabsf(mpos.y - g_dragStart.y) > 10.0f * s) g_dragMoved = true;
+            if (fabsf(mpos.y - g_dragStart.y) > 10.0f * dp) g_dragMoved = true;
             if (g_dragMoved) { g_nodesScrollY -= io.MouseDelta.y; g_nodesScrollVel = -io.MouseDelta.y / dt; }
         }
         if (g_draggingList && ImGui::IsMouseReleased(0)) {
             if (!g_dragMoved && inList) {
-                int row = (int)(((mpos.y - listTop) + g_nodesScrollY) / (rowH + rowGap));
-                if (row >= 0 && row < (int)filtered.size()) tappedOrigIdx = filtered[row];
+                int row = (int)(((mpos.y - contentTop) + g_nodesScrollY) / (rowH + rowGap));
+                if (row >= 0 && row < (int)nodes.size()) tappedIdx = row;
             }
             g_draggingList = false;
         }
         if (!g_draggingList) { g_nodesScrollY += g_nodesScrollVel * dt; g_nodesScrollVel *= powf(0.03f, dt); }
         g_nodesScrollY = clampf(g_nodesScrollY, 0.0f, maxScroll);
 
-        dl->PushClipRect(ImVec2(padX - 4, listTop), ImVec2(W - padX + 4, contentBot), true);
-        if (filtered.empty()) {
-            const char* em = "NO NODES HERE • TRY ALL OR RE-PROBE";
-            ImVec2 esz = calcTextFont(g_fMicro, em);
-            drawTextFont(dl, g_fMicro, ImVec2((W - esz.x) * 0.5f, listTop + viewH * 0.45f), Pal::SLATE, em);
+        dl->PushClipRect(ImVec2(pad - 4, contentTop), ImVec2(W - pad + 4, contentBot), true);
+        if (nodes.empty()) {
+            const char* em = "No servers loaded yet. Tap Fast Re-scan.";
+            ImVec2 esz = szTxt(g_fBody, em);
+            drawTxt(dl, g_fBody, ImVec2((W - esz.x) * 0.5f, contentTop + viewH * 0.45f), Pal::TEXT_SEC, em);
         } else {
-            for (int r = 0; r < (int)filtered.size(); ++r) {
-                float y0 = listTop + r * (rowH + rowGap) - g_nodesScrollY;
-                if (y0 + rowH < listTop || y0 > contentBot) continue;
-                int origIdx = filtered[r];
-                const Node& n = nodes[origIdx];
-                bool isCur = (origIdx == activeIdx);
-                drawCard(dl, ImVec2(padX, y0), ImVec2(W - padX, y0 + rowH), 16.0f * s,
-                         isCur ? Pal::SURF_2 : Pal::SURF_1, isCur ? withAlpha(Pal::EMERALD, 150) : Pal::RIM_LIGHT);
-                if (isCur) dl->AddRect(ImVec2(padX, y0), ImVec2(W - padX, y0 + rowH), Pal::EMERALD, 16.0f * s, 0, 1.5f);
-                drawTextFont(dl, g_fBody, ImVec2(padX + 16 * s, y0 + 12 * s), Pal::ALABASTER, n.remark.c_str());
-                std::string meta = n.proto + " / " + n.tag + "  •  " + n.host;
-                if (meta.size() > 30) meta = meta.substr(0, 30);
-                drawTextFont(dl, g_fMicro, ImVec2(padX + 16 * s, y0 + 40 * s), Pal::SLATE, meta.c_str());
-                drawSignalBars(dl, ImVec2(W - padX - 88 * s, y0 + 44 * s), n.delayMs, n.tested, s);
+            for (int i = 0; i < (int)nodes.size(); ++i) {
+                float y0 = contentTop + i * (rowH + rowGap) - g_nodesScrollY;
+                if (y0 + rowH < contentTop || y0 > contentBot) continue;
+                const Node& n = nodes[i];
+                bool isCur = (i == activeIdx);
+                dl->AddRectFilled(ImVec2(pad, y0), ImVec2(W - pad, y0 + rowH), isCur ? Pal::CARD_ALT : Pal::CARD, 18.0f * dp);
+                dl->AddRect(ImVec2(pad, y0), ImVec2(W - pad, y0 + rowH), isCur ? Pal::GREEN : Pal::BORDER, 18.0f * dp, 0, isCur ? 2.5f : 1.2f);
+
+                drawTxt(dl, g_fTitle, ImVec2(pad + 16 * dp, y0 + 14 * dp), Pal::TEXT_PRI, n.remark.c_str());
+                std::string meta = n.proto + " " + n.tag + " • " + n.host;
+                if (meta.size() > 28) meta = meta.substr(0, 28);
+                drawTxt(dl, g_fMicro, ImVec2(pad + 16 * dp, y0 + 46 * dp), Pal::TEXT_SEC, meta.c_str());
+
                 char ms[16];
-                if (!n.tested) snprintf(ms, sizeof(ms), n.tcpMs < 9999 ? "~%dms" : "WAIT", n.tcpMs);
-                else if (n.delayMs >= 9999) snprintf(ms, sizeof(ms), "DEAD");
+                if (!n.tested) snprintf(ms, sizeof(ms), n.tcpMs < 9999 ? "~%dms" : "...", n.tcpMs);
+                else if (n.delayMs >= 9999) snprintf(ms, sizeof(ms), "OFF");
                 else snprintf(ms, sizeof(ms), "%d ms", n.delayMs);
-                ImU32 mcol = !n.tested ? Pal::SLATE : (n.delayMs < 450 ? Pal::EMERALD : (n.delayMs < 9999 ? Pal::AMBER : Pal::ROSE));
-                ImVec2 msz = calcTextFont(g_fMicro, ms);
-                drawTextFont(dl, g_fMicro, ImVec2(W - padX - msz.x - 16 * s, y0 + 26 * s), mcol, ms);
+                ImU32 mcol = !n.tested ? Pal::TEXT_SEC : (n.delayMs < 450 ? Pal::GREEN : (n.delayMs < 9999 ? Pal::AMBER : Pal::RED));
+                ImVec2 msz = szTxt(g_fBody, ms);
+                drawTxt(dl, g_fBody, ImVec2(W - pad - msz.x - 16 * dp, y0 + (rowH - msz.y) * 0.5f), mcol, ms);
             }
         }
         dl->PopClipRect();
-        if (tappedOrigIdx >= 0) { connectIndex(tappedOrigIdx, st == VpnState::Connected); g_activeTab = 0; }
-    } else if (g_activeTab == 2) {
+        if (tappedIdx >= 0) { connectIndex(tappedIdx, st == VpnState::Connected); g_activeTab = 0; }
+    }
+    // ==================== TAB 2: QR SHARE ====================
+    else if (g_activeTab == 2) {
         if (activeIdx >= 0 && activeIdx < (int)nodes.size()) {
             const Node& cur = nodes[activeIdx];
-            float cardW = W - padX * 2, passTop = contentTop + 14.0f * s, passH = contentBot - passTop - 14.0f * s;
-            drawCard(dl, ImVec2(padX, passTop), ImVec2(padX + cardW, passTop + passH), 24.0f * s, Pal::SURF_1);
-            dl->AddRectFilled(ImVec2(padX, passTop), ImVec2(padX + cardW, passTop + 48 * s), Pal::SURF_2, 24.0f * s, ImDrawFlags_RoundCornersTop);
-            drawTextFont(dl, g_fMicro, ImVec2(padX + 20 * s, passTop + 18 * s), Pal::ICE_CYAN, "SHAHAB STEALTH PASS");
-            std::string pTag = cur.proto + " • " + cur.tag;
-            ImVec2 ptsz = calcTextFont(g_fMicro, pTag.c_str());
-            drawTextFont(dl, g_fMicro, ImVec2(padX + cardW - ptsz.x - 20 * s, passTop + 18 * s), Pal::EMERALD, pTag.c_str());
-
             qrcodegen::QrCode qr = qrcodegen::QrCode::encodeText(cur.rawUri.c_str(), qrcodegen::QrCode::Ecc::MEDIUM);
             int qSz = qr.getSize();
-            float qrBox = std::min(cardW - 56 * s, passH * 0.50f), quiet = 14.0f * s;
+            float qrBox = std::min(W - pad * 2.5f, (contentBot - contentTop) * 0.56f);
+            float quiet = 16.0f * dp;
             float cell = (qrBox - quiet * 2.0f) / (float)qSz;
-            ImVec2 qTL((W - qrBox) * 0.5f, passTop + 72.0f * s), qBR(qTL.x + qrBox, qTL.y + qrBox);
-            dl->AddRectFilled(qTL, qBR, IM_COL32(248, 250, 254, 255), 18.0f * s);
+            ImVec2 qTL((W - qrBox) * 0.5f, contentTop + 20.0f * dp), qBR(qTL.x + qrBox, qTL.y + qrBox);
+            dl->AddRectFilled(qTL, qBR, IM_COL32(250, 252, 255, 255), 22.0f * dp);
             for (int y = 0; y < qSz; ++y)
                 for (int x = 0; x < qSz; ++x)
                     if (qr.getModule(x, y)) {
                         ImVec2 m0(qTL.x + quiet + x * cell, qTL.y + quiet + y * cell);
-                        dl->AddRectFilled(m0, ImVec2(m0.x + cell + 0.35f, m0.y + cell + 0.35f), Pal::VOID_TOP);
+                        dl->AddRectFilled(m0, ImVec2(m0.x + cell + 0.5f, m0.y + cell + 0.5f), Pal::BG);
                     }
 
-            float metaY = qBR.y + 22.0f * s;
-            ImVec2 rsz = calcTextFont(g_fTitle, cur.remark.c_str());
-            drawTextFont(dl, g_fTitle, ImVec2((W - rsz.x) * 0.5f, metaY), Pal::ALABASTER, cur.remark.c_str());
-            const char* sub = "SCAN WITH V2RAYNG / NEKOBOX / SHADOWROCKET";
-            ImVec2 ssz = calcTextFont(g_fMicro, sub);
-            drawTextFont(dl, g_fMicro, ImVec2((W - ssz.x) * 0.5f, metaY + 28 * s), Pal::SLATE, sub);
+            ImVec2 rsz = szTxt(g_fTitle, cur.remark.c_str());
+            drawTxt(dl, g_fTitle, ImVec2((W - rsz.x) * 0.5f, qBR.y + 24 * dp), Pal::TEXT_PRI, cur.remark.c_str());
 
-            float btnW = cardW - 40 * s, btnH = 50.0f * s, btnX = padX + 20 * s, btnY = passTop + passH - btnH - 22 * s;
-            dl->AddRectFilled(ImVec2(btnX, btnY), ImVec2(btnX + btnW, btnY + btnH), (g_copyTimer > 0.0f) ? Pal::EMERALD : Pal::ALABASTER, 16.0f * s);
-            const char* cTxt = (g_copyTimer > 0.0f) ? "COPIED TO CLIPBOARD" : "COPY CONFIGURATION URI";
-            ImVec2 ctsz = calcTextFont(g_fBody, cTxt);
-            drawTextFont(dl, g_fBody, ImVec2(btnX + (btnW - ctsz.x) * 0.5f, btnY + (btnH - ctsz.y) * 0.5f), Pal::VOID_TOP, cTxt);
-            ImGui::SetCursorScreenPos(ImVec2(btnX, btnY));
-            if (ImGui::InvisibleButton("##CopyShareUri", ImVec2(btnW, btnH))) { jniCopyClipboard(cur.rawUri); g_copyTimer = 2.0f; }
+            float btnH = 60.0f * dp, btnY = contentBot - btnH - 12 * dp;
+            dl->AddRectFilled(ImVec2(pad, btnY), ImVec2(W - pad, btnY + btnH), (g_copyTimer > 0.0f) ? Pal::GREEN : Pal::TEXT_PRI, 18.0f * dp);
+            const char* cTxt = (g_copyTimer > 0.0f) ? "COPIED!" : "COPY SERVER LINK";
+            ImVec2 ctsz = szTxt(g_fTitle, cTxt);
+            drawTxt(dl, g_fTitle, ImVec2((W - ctsz.x) * 0.5f, btnY + (btnH - ctsz.y) * 0.5f), Pal::BG, cTxt);
+            ImGui::SetCursorScreenPos(ImVec2(pad, btnY));
+            if (ImGui::InvisibleButton("##CopyUri", ImVec2(W - pad * 2, btnH))) { jniCopyClipboard(cur.rawUri); g_copyTimer = 2.0f; }
         } else {
-            const char* em = "CONNECT OR SYNC FIRST TO GENERATE PASS";
-            ImVec2 esz = calcTextFont(g_fMicro, em);
-            drawTextFont(dl, g_fMicro, ImVec2((W - esz.x) * 0.5f, H * 0.44f), Pal::SLATE, em);
+            const char* em = "Connect first to share best server QR";
+            ImVec2 esz = szTxt(g_fBody, em);
+            drawTxt(dl, g_fBody, ImVec2((W - esz.x) * 0.5f, H * 0.45f), Pal::TEXT_SEC, em);
         }
     }
 
-    drawCard(dl, ImVec2(padX, dockY), ImVec2(W - padX, dockY + dockH), 22.0f * s, Pal::SURF_1);
-    float tabW = (W - padX * 2) / 3.0f;
-    float indX = padX + g_tabPillPos * tabW + 6.0f * s;
-    dl->AddRectFilled(ImVec2(indX, dockY + 6 * s), ImVec2(indX + tabW - 12 * s, dockY + dockH - 6 * s), Pal::SURF_2, 16.0f * s);
-    dl->AddRect(ImVec2(indX, dockY + 6 * s), ImVec2(indX + tabW - 12 * s, dockY + dockH - 6 * s), Pal::RIM_LIGHT, 16.0f * s, 0, 1.0f);
-
-    const char* tNames[3] = { "CORE", "NODES", "SHARE" };
+    // ==================== Bottom Navigation Bar ====================
+    dl->AddRectFilled(ImVec2(pad, dockY), ImVec2(W - pad, dockY + dockH), Pal::CARD, 22.0f * dp);
+    dl->AddRect(ImVec2(pad, dockY), ImVec2(W - pad, dockY + dockH), Pal::BORDER, 22.0f * dp, 0, 1.2f);
+    const char* tabs[3] = { "VPN", "SERVERS", "QR" };
+    float tabW = (W - pad * 2) / 3.0f;
     for (int i = 0; i < 3; ++i) {
-        float tx = padX + i * tabW;
+        float tx = pad + i * tabW;
         bool sel = (g_activeTab == i);
-        drawNavIcon(dl, i, ImVec2(tx + tabW * 0.5f, dockY + 23 * s), 9.5f * s, sel ? Pal::EMERALD : Pal::SLATE);
-        ImVec2 lsz = calcTextFont(g_fMicro, tNames[i]);
-        drawTextFont(dl, g_fMicro, ImVec2(tx + (tabW - lsz.x) * 0.5f, dockY + 41 * s), sel ? Pal::ALABASTER : Pal::SLATE, tNames[i]);
+        if (sel) dl->AddRectFilled(ImVec2(tx + 6 * dp, dockY + 6 * dp), ImVec2(tx + tabW - 6 * dp, dockY + dockH - 6 * dp), Pal::CARD_ALT, 16.0f * dp);
+        ImVec2 lsz = szTxt(g_fBody, tabs[i]);
+        drawTxt(dl, g_fBody, ImVec2(tx + (tabW - lsz.x) * 0.5f, dockY + (dockH - lsz.y) * 0.5f), sel ? Pal::GREEN : Pal::TEXT_SEC, tabs[i]);
         ImGui::SetCursorScreenPos(ImVec2(tx, dockY));
-        ImGui::PushID(200 + i);
-        if (ImGui::InvisibleButton("##DockTab", ImVec2(tabW, dockH))) g_activeTab = i;
+        ImGui::PushID(300 + i);
+        if (ImGui::InvisibleButton("##Tab", ImVec2(tabW, dockH))) g_activeTab = i;
         ImGui::PopID();
     }
 
@@ -1268,7 +1030,6 @@ static void initGraphics(struct android_app* app) {
 
     int32_t density = AConfiguration_getDensity(app->config);
     g_dp = clampf(density / 160.0f, 1.8f, 4.0f);
-    float s = g_dp * 0.42f;
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -1278,10 +1039,10 @@ static void initGraphics(struct android_app* app) {
     ImGui::GetStyle().AntiAliasedFill = true;
 
     AAssetManager* am = app->activity->assetManager;
-    g_fBody  = loadAssetFont(am, "font.ttf", 14.5f * s * 2.1f);
-    g_fHero  = loadAssetFont(am, "font_bold.ttf", 33.0f * s * 2.1f);
-    g_fTitle = loadAssetFont(am, "font_bold.ttf", 17.0f * s * 2.1f);
-    g_fMicro = loadAssetFont(am, "font_bold.ttf", 11.2f * s * 2.1f);
+    g_fBody  = loadAssetFont(am, "font.ttf", 15.5f * g_dp);
+    g_fHero  = loadAssetFont(am, "font_bold.ttf", 34.0f * g_dp);
+    g_fTitle = loadAssetFont(am, "font_bold.ttf", 20.5f * g_dp);
+    g_fMicro = loadAssetFont(am, "font_bold.ttf", 12.5f * g_dp);
     if (!g_fBody) { ImFontConfig fc; fc.SizePixels = 16.0f * g_dp; g_fBody = io.Fonts->AddFontDefault(&fc); }
     if (!g_fHero)  g_fHero  = g_fBody;
     if (!g_fTitle) g_fTitle = g_fBody;
@@ -1349,7 +1110,7 @@ void android_main(struct android_app* app) {
 
         ImGuiIO& io = ImGui::GetIO();
         glViewport(0, 0, (int)io.DisplaySize.x, (int)io.DisplaySize.y);
-        glClearColor(0.027f, 0.035f, 0.051f, 1.0f);
+        glClearColor(0.039f, 0.047f, 0.063f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT);
         ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         eglSwapBuffers(g_eglDisplay, g_eglSurface);
