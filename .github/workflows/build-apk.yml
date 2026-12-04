@@ -71,7 +71,11 @@ jobs:
           cp src/main.cpp android_build/app/src/main/cpp/main.cpp
 
       - name: Generate Android Gradle, Manifest, CMake & System Bridge
+        env:
+          GH_REPO: ${{ github.repository }}
         run: |
+          printf '#pragma once\n#define SHAHAB_REPO "%s"\n' "$GH_REPO" > android_build/app/src/main/cpp/shahab_repo.h
+
           cat << 'EOF' > android_build/settings.gradle
           pluginManagement {
               repositories {
@@ -159,11 +163,6 @@ jobs:
           dependencies {
               implementation files('libs/libv2ray.aar')
           }
-          EOF
-
-          cat << 'EOF' > android_build/app/src/main/cpp/shahab_repo.h
-          #pragma once
-          #define SHAHAB_REPO "${{ github.repository }}"
           EOF
 
           cat << 'EOF' > android_build/app/src/main/cpp/CMakeLists.txt
