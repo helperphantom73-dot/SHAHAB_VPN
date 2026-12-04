@@ -42,17 +42,23 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
-      - name: Fetch Core, GeoRules, ImGui, QRGen & Fonts
+      - name: Fetch Core, Tunnel, GeoRules, ImGui, QRGen & Fonts
         run: |
           mkdir -p android_build/app/libs \
                    android_build/app/src/main/assets \
                    android_build/app/src/main/cpp/qrcodegen \
+                   android_build/app/src/main/jniLibs \
                    android_build/app/src/main/java/ir/shahab/stealth \
+                   android_build/app/src/main/java/hev/htproxy \
                    android_build/app/src/main/res/values \
                    android_build/app/src/main/res/drawable
 
           curl -fL -o android_build/app/libs/libv2ray.aar \
             https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libv2ray.aar
+
+          git clone --recursive --depth=1 https://github.com/heiher/hev-socks5-tunnel.git hev_build/jni
+          (cd hev_build && "$ANDROID_HOME/ndk/27.2.12479018/ndk-build" -j4 APP_ABI="arm64-v8a armeabi-v7a" APP_PLATFORM=android-26)
+          cp -r hev_build/libs/* android_build/app/src/main/jniLibs/
 
           curl -fL -o android_build/app/src/main/assets/geoip.dat \
             https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download/geoip.dat
@@ -74,7 +80,7 @@ jobs:
             https://raw.githubusercontent.com/nayuki/QR-Code-generator/master/cpp/qrcodegen.cpp
 
           cp src/main.cpp android_build/app/src/main/cpp/main.cpp
-          sed -i 's/f->LegacySize/f->FontSize/g' android_build/app/src/main/cpp/main.cpp
+          sed -i 's/f->LegacySize/f->FontSize/g' android_build/app/src/main.cpp
 
       - name: Generate Android Gradle, Manifest, CMake & System Bridge
         env:
@@ -125,8 +131,8 @@ jobs:
                   applicationId "ir.shahab.stealth"
                   minSdk 26
                   targetSdk 35
-                  versionCode 2
-                  versionName "1.1.0"
+                  versionCode 3
+                  versionName "1.2.0"
                   ndk {
                       abiFilters "arm64-v8a", "armeabi-v7a"
                   }
@@ -216,19 +222,19 @@ jobs:
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
               android:width="108dp" android:height="108dp"
               android:viewportWidth="108" android:viewportHeight="108">
-              <path android:fillColor="#07090D" android:pathData="M0,0h108v108h-108z"/>
-              <path android:fillColor="#12E59B" android:pathData="M54,20 L76,54 L54,88 L32,54 Z"/>
-              <path android:fillColor="#07090D" android:pathData="M54,34 L66,54 L54,74 L42,54 Z"/>
-              <path android:fillColor="#F2F6FC" android:pathData="M54,44 L60,54 L54,64 L48,54 Z"/>
+              <path android:fillColor="#0A0C10" android:pathData="M0,0h108v108h-108z"/>
+              <path android:fillColor="#18DB93" android:pathData="M54,20 L76,54 L54,88 L32,54 Z"/>
+              <path android:fillColor="#0A0C10" android:pathData="M54,34 L66,54 L54,74 L42,54 Z"/>
+              <path android:fillColor="#F5F7FC" android:pathData="M54,44 L60,54 L54,64 L48,54 Z"/>
           </vector>
           EOF
 
           cat << 'EOF' > android_build/app/src/main/res/values/styles.xml
           <resources>
               <style name="Theme.Shahab" parent="@android:style/Theme.NoTitleBar.Fullscreen">
-                  <item name="android:windowBackground">#07090D</item>
-                  <item name="android:statusBarColor">#07090D</item>
-                  <item name="android:navigationBarColor">#07090D</item>
+                  <item name="android:windowBackground">#0A0C10</item>
+                  <item name="android:statusBarColor">#0A0C10</item>
+                  <item name="android:navigationBarColor">#0A0C10</item>
               </style>
           </resources>
           EOF
@@ -280,6 +286,20 @@ jobs:
           </manifest>
           EOF
 
+          cat << 'EOF' > android_build/app/src/main/java/hev/htproxy/TProxyService.java
+          package hev.htproxy;
+
+          public final class TProxyService {
+              static {
+                  System.loadLibrary("hev-socks5-tunnel");
+              }
+              public static native boolean TProxyStartService(String config_path, int fd);
+              public static native boolean TProxyStopService();
+              public static native boolean TProxyIsRunning();
+              public static native long[] TProxyGetStats();
+          }
+          EOF
+
           cat << 'EOF' > android_build/app/src/main/java/ir/shahab/stealth/ShahabHost.java
           package ir.shahab.stealth;
 
@@ -302,6 +322,9 @@ jobs:
           import libv2ray.Libv2ray;
 
           public class ShahabHost extends NativeActivity {
+              static {
+                  try { System.loadLibrary("shahab"); } catch (Throwable ignored) {}
+              }
               private static final int REQ_VPN = 1001;
               private String pendingJson = null;
               private String pendingLabel = "SHAHAB";
@@ -349,7 +372,7 @@ jobs:
                               launchVpnService("START", xrayJson, label);
                           }
                       } catch (Throwable t) {
-                          onNativeVpnState(3, "VPN PREP ERROR");
+                          onNativeVpnState(3, "VPN prepare error");
                       }
                   });
               }
@@ -375,7 +398,7 @@ jobs:
                       if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
                       else startService(i);
                   } catch (Throwable t) {
-                      onNativeVpnState(3, "SERVICE LAUNCH ERROR");
+                      onNativeVpnState(3, "Service launch error");
                   }
               }
 
@@ -386,7 +409,7 @@ jobs:
                       if (resultCode == RESULT_OK && pendingJson != null) {
                           launchVpnService("START", pendingJson, pendingLabel);
                       } else {
-                          onNativeVpnState(3, "VPN PERMISSION DENIED");
+                          onNativeVpnState(3, "VPN permission denied");
                       }
                       pendingJson = null;
                   }
@@ -408,7 +431,7 @@ jobs:
                       conn = (HttpURLConnection) url.openConnection();
                       conn.setConnectTimeout(8000);
                       conn.setReadTimeout(10000);
-                      conn.setRequestProperty("User-Agent", "ShahabApp/1.1");
+                      conn.setRequestProperty("User-Agent", "ShahabApp/1.2");
                       if (conn.getResponseCode() != 200) return "";
                       try (InputStream in = conn.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
                           byte[] buf = new byte[8192];
@@ -458,9 +481,12 @@ jobs:
           import android.os.PowerManager;
           import android.os.VibrationEffect;
           import android.os.Vibrator;
+          import hev.htproxy.TProxyService;
           import java.io.BufferedReader;
           import java.io.File;
+          import java.io.FileOutputStream;
           import java.io.FileReader;
+          import java.nio.charset.StandardCharsets;
           import java.util.concurrent.Executors;
           import java.util.concurrent.ScheduledExecutorService;
           import java.util.concurrent.TimeUnit;
@@ -485,7 +511,7 @@ jobs:
               public void onCreate() {
                   super.onCreate();
                   if (Build.VERSION.SDK_INT >= 26) {
-                      NotificationChannel ch = new NotificationChannel(CH_ID, "SHAHAB Stealth Tunnel", NotificationManager.IMPORTANCE_LOW);
+                      NotificationChannel ch = new NotificationChannel(CH_ID, "SHAHAB VPN", NotificationManager.IMPORTANCE_LOW);
                       NotificationManager nm = getSystemService(NotificationManager.class);
                       if (nm != null) nm.createNotificationChannel(ch);
                   }
@@ -530,8 +556,9 @@ jobs:
 
               private synchronized void startOrSwitchCore(String configJson) {
                   try {
-                      ShahabHost.onNativeVpnState(1, "LINKING " + currentLabel);
+                      ShahabHost.onNativeVpnState(1, "Connecting to " + currentLabel);
 
+                      try { TProxyService.TProxyStopService(); } catch (Throwable ignored) {}
                       if (coreController != null) {
                           try { coreController.stopLoop(); } catch (Throwable ignored) {}
                       }
@@ -563,15 +590,22 @@ jobs:
 
                       tunInterface = b.establish();
                       if (tunInterface == null) {
-                          ShahabHost.onNativeVpnState(3, "TUN DENIED");
+                          ShahabHost.onNativeVpnState(3, "VPN permission denied");
                           stopVpn(false);
                           return;
+                      }
+
+                      File hevCfg = new File(getFilesDir(), "hev.yml");
+                      String hevYaml = "tunnel:\n  mtu: 1500\n  ipv4: '10.10.14.1'\nsocks5:\n  port: 10808\n  address: '127.0.0.1'\n  udp: 'udp'\n";
+                      try (FileOutputStream fos = new FileOutputStream(hevCfg)) {
+                          fos.write(hevYaml.getBytes(StandardCharsets.UTF_8));
                       }
 
                       if (coreController == null) {
                           coreController = Libv2ray.newCoreController(this);
                       }
-                      coreController.startLoop(configJson, tunInterface.getFd());
+                      coreController.startLoop(configJson, 0);
+                      TProxyService.TProxyStartService(hevCfg.getAbsolutePath(), tunInterface.getFd());
                       active = true;
 
                       if (sensorManager != null) {
@@ -583,11 +617,11 @@ jobs:
                       }
 
                       startStatsPoller();
-                      updateNotification("Protected • " + currentLabel + " (Shake to Hop)");
+                      updateNotification("Connected • " + currentLabel + " (Shake to switch)");
                       ShahabHost.onNativeVpnState(2, currentLabel);
                       vibratePulse(30);
                   } catch (Throwable t) {
-                      ShahabHost.onNativeVpnState(3, "NODE FAILED");
+                      ShahabHost.onNativeVpnState(3, "Node failed");
                       stopVpn(false);
                   }
               }
@@ -624,6 +658,7 @@ jobs:
                   if (sensorManager != null) {
                       try { sensorManager.unregisterListener(this); } catch (Throwable ignored) {}
                   }
+                  try { TProxyService.TProxyStopService(); } catch (Throwable ignored) {}
                   if (coreController != null) {
                       try { coreController.stopLoop(); } catch (Throwable ignored) {}
                   }
@@ -633,7 +668,7 @@ jobs:
                   }
                   try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Throwable ignored) {}
                   stopSelf();
-                  if (notify) ShahabHost.onNativeVpnState(0, "DISCONNECTED");
+                  if (notify) ShahabHost.onNativeVpnState(0, "Disconnected");
               }
 
               private Notification buildNotification(String text) {
@@ -642,7 +677,7 @@ jobs:
                   Notification.Builder nb = Build.VERSION.SDK_INT >= 26
                       ? new Notification.Builder(this, CH_ID)
                       : new Notification.Builder(this);
-                  return nb.setContentTitle("SHAHAB // STEALTH")
+                  return nb.setContentTitle("SHAHAB VPN")
                       .setContentText(text)
                       .setSmallIcon(android.R.drawable.ic_lock_lock)
                       .setContentIntent(pi)
@@ -714,7 +749,7 @@ jobs:
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.1.${{ github.run_number }}
-          name: SHAHAB v1.1.${{ github.run_number }}
+          tag_name: v1.2.${{ github.run_number }}
+          name: SHAHAB v1.2.${{ github.run_number }}
           files: android_build/app/build/outputs/apk/release/app-release.apk
           generate_release_notes: true
