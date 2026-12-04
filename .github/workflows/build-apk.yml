@@ -66,7 +66,7 @@ jobs:
           curl -fL -o android_build/app/src/main/assets/font_bold.ttf \
             https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Bold.ttf || true
 
-          git clone --depth=1 https://github.com/ocornut/imgui.git android_build/app/src/main/cpp/imgui
+          git clone --depth=1 --branch v1.91.8 https://github.com/ocornut/imgui.git android_build/app/src/main/cpp/imgui
 
           curl -fL -o android_build/app/src/main/cpp/qrcodegen/qrcodegen.hpp \
             https://raw.githubusercontent.com/nayuki/QR-Code-generator/master/cpp/qrcodegen.hpp
@@ -74,6 +74,7 @@ jobs:
             https://raw.githubusercontent.com/nayuki/QR-Code-generator/master/cpp/qrcodegen.cpp
 
           cp src/main.cpp android_build/app/src/main/cpp/main.cpp
+          sed -i 's/f->LegacySize/f->FontSize/g' android_build/app/src/main/cpp/main.cpp
 
       - name: Generate Android Gradle, Manifest, CMake & System Bridge
         env:
