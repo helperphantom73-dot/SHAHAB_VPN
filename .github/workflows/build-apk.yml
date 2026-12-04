@@ -1,0 +1,696 @@
+name: Build Shahab APK
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - 'src/main.cpp'
+      - '.github/workflows/build-apk.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Android SDK & NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android SDK components
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-35" "build-tools;35.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Fetch Core, GeoRules, ImGui, QRGen & Fonts
+        run: |
+          mkdir -p android_build/app/libs \
+                   android_build/app/src/main/assets \
+                   android_build/app/src/main/cpp/qrcodegen \
+                   android_build/app/src/main/java/ir/shahab/stealth \
+                   android_build/app/src/main/res/values \
+                   android_build/app/src/main/res/drawable
+
+          curl -fL -o android_build/app/libs/libv2ray.aar \
+            https://github.com/2dust/AndroidLibXrayLite/releases/latest/download/libv2ray.aar
+
+          curl -fL -o android_build/app/src/main/assets/geoip.dat \
+            https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download/geoip.dat
+          curl -fL -o android_build/app/src/main/assets/geosite.dat \
+            https://github.com/Chocolate4U/Iran-v2ray-rules/releases/latest/download/geosite.dat
+          curl -fL -o android_build/app/src/main/assets/direct_ir \
+            https://raw.githubusercontent.com/hiddify/androidpackagenamelist/master/direct_ir
+
+          curl -fL -o android_build/app/src/main/assets/font.ttf \
+            https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Medium.ttf || true
+          curl -fL -o android_build/app/src/main/assets/font_bold.ttf \
+            https://github.com/JetBrains/JetBrainsMono/raw/master/fonts/ttf/JetBrainsMono-Bold.ttf || true
+
+          git clone --depth=1 https://github.com/ocornut/imgui.git android_build/app/src/main/cpp/imgui
+
+          curl -fL -o android_build/app/src/main/cpp/qrcodegen/qrcodegen.hpp \
+            https://raw.githubusercontent.com/nayuki/QR-Code-generator/master/cpp/qrcodegen.hpp
+          curl -fL -o android_build/app/src/main/cpp/qrcodegen/qrcodegen.cpp \
+            https://raw.githubusercontent.com/nayuki/QR-Code-generator/master/cpp/qrcodegen.cpp
+
+          cp src/main.cpp android_build/app/src/main/cpp/main.cpp
+
+      - name: Generate Android Gradle, Manifest, CMake & System Bridge
+        run: |
+          cat << 'EOF' > android_build/settings.gradle
+          pluginManagement {
+              repositories {
+                  google()
+                  mavenCentral()
+                  gradlePluginPortal()
+              }
+          }
+          dependencyResolutionManagement {
+              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+              repositories {
+                  google()
+                  mavenCentral()
+              }
+          }
+          rootProject.name = "ShahabVPN"
+          include(":app")
+          EOF
+
+          cat << 'EOF' > android_build/build.gradle
+          plugins {
+              id 'com.android.application' version '8.7.3' apply false
+          }
+          EOF
+
+          keytool -genkeypair -v -keystore android_build/app/release.jks \
+            -storepass shahab1399 -keypass shahab1399 -alias shahab \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Shahab, OU=Stealth, O=Shahab, L=Tehran, C=IR"
+
+          cat << 'EOF' > android_build/app/build.gradle
+          plugins {
+              id 'com.android.application'
+          }
+          android {
+              namespace 'ir.shahab.stealth'
+              compileSdk 35
+              ndkVersion "27.2.12479018"
+
+              defaultConfig {
+                  applicationId "ir.shahab.stealth"
+                  minSdk 26
+                  targetSdk 35
+                  versionCode 1
+                  versionName "1.0.0"
+                  ndk {
+                      abiFilters "arm64-v8a", "armeabi-v7a"
+                  }
+                  externalNativeBuild {
+                      cmake {
+                          cppFlags "-std=c++17 -O3"
+                      }
+                  }
+              }
+              signingConfigs {
+                  release {
+                      storeFile file("release.jks")
+                      storePassword "shahab1399"
+                      keyAlias "shahab"
+                      keyPassword "shahab1399"
+                  }
+              }
+              buildTypes {
+                  release {
+                      signingConfig signingConfigs.release
+                      minifyEnabled false
+                      shrinkResources false
+                  }
+              }
+              externalNativeBuild {
+                  cmake {
+                      path "src/main/cpp/CMakeLists.txt"
+                      version "3.22.1"
+                  }
+              }
+              aaptOptions {
+                  noCompress "dat"
+              }
+              packaging {
+                  jniLibs {
+                      useLegacyPackaging = true
+                  }
+              }
+          }
+          dependencies {
+              implementation files('libs/libv2ray.aar')
+          }
+          EOF
+
+          cat << 'EOF' > android_build/app/src/main/cpp/shahab_repo.h
+          #pragma once
+          #define SHAHAB_REPO "${{ github.repository }}"
+          EOF
+
+          cat << 'EOF' > android_build/app/src/main/cpp/CMakeLists.txt
+          cmake_minimum_required(VERSION 3.22.1)
+          project(shahab LANGUAGES C CXX)
+
+          set(GLUE_DIR "${ANDROID_NDK}/sources/android/native_app_glue")
+          add_library(native_app_glue STATIC "${GLUE_DIR}/android_native_app_glue.c")
+          target_include_directories(native_app_glue PUBLIC "${GLUE_DIR}")
+
+          set(CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS} -u ANativeActivity_onCreate")
+
+          add_library(shahab SHARED
+              main.cpp
+              qrcodegen/qrcodegen.cpp
+              imgui/imgui.cpp
+              imgui/imgui_draw.cpp
+              imgui/imgui_tables.cpp
+              imgui/imgui_widgets.cpp
+              imgui/backends/imgui_impl_android.cpp
+              imgui/backends/imgui_impl_opengl3.cpp
+          )
+
+          target_include_directories(shahab PRIVATE
+              "${GLUE_DIR}"
+              imgui
+              imgui/backends
+              qrcodegen
+              "${CMAKE_CURRENT_SOURCE_DIR}"
+          )
+
+          target_compile_definitions(shahab PRIVATE IMGUI_IMPL_OPENGL_ES3)
+          target_compile_options(shahab PRIVATE -include "${CMAKE_CURRENT_SOURCE_DIR}/shahab_repo.h")
+
+          target_link_libraries(shahab
+              native_app_glue
+              android
+              EGL
+              GLESv3
+              log
+          )
+          EOF
+
+          cat << 'EOF' > android_build/app/src/main/res/drawable/ic_shahab.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp" android:height="108dp"
+              android:viewportWidth="108" android:viewportHeight="108">
+              <path android:fillColor="#07080B" android:pathData="M0,0h108v108h-108z"/>
+              <path android:fillColor="#12E59B" android:pathData="M54,20 L76,54 L54,88 L32,54 Z"/>
+              <path android:fillColor="#07080B" android:pathData="M54,34 L66,54 L54,74 L42,54 Z"/>
+              <path android:fillColor="#F2F5FA" android:pathData="M54,44 L60,54 L54,64 L48,54 Z"/>
+          </vector>
+          EOF
+
+          cat << 'EOF' > android_build/app/src/main/res/values/styles.xml
+          <resources>
+              <style name="Theme.Shahab" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+                  <item name="android:windowBackground">#07080B</item>
+                  <item name="android:statusBarColor">#07080B</item>
+                  <item name="android:navigationBarColor">#07080B</item>
+              </style>
+          </resources>
+          EOF
+
+          cat << 'EOF' > android_build/app/src/main/AndroidManifest.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.INTERNET"/>
+              <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+              <uses-permission android:name="android.permission.VIBRATE"/>
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"/>
+
+              <application
+                  android:label="SHAHAB"
+                  android:icon="@drawable/ic_shahab"
+                  android:theme="@style/Theme.Shahab"
+                  android:allowBackup="false"
+                  android:usesCleartextTraffic="false">
+
+                  <activity
+                      android:name=".ShahabHost"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:screenOrientation="portrait"
+                      android:configChanges="orientation|keyboardHidden|screenSize">
+                      <meta-data android:name="android.app.lib_name" android:value="shahab"/>
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN"/>
+                          <category android:name="android.intent.category.LAUNCHER"/>
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".ShahabVpnService"
+                      android:permission="android.permission.BIND_VPN_SERVICE"
+                      android:foregroundServiceType="specialUse"
+                      android:exported="false">
+                      <intent-filter>
+                          <action android:name="android.net.VpnService"/>
+                      </intent-filter>
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="vpn"/>
+                  </service>
+              </application>
+          </manifest>
+          EOF
+
+          cat << 'EOF' > android_build/app/src/main/java/ir/shahab/stealth/ShahabHost.java
+          package ir.shahab.stealth;
+
+          import android.app.NativeActivity;
+          import android.content.ClipData;
+          import android.content.ClipboardManager;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.PackageManager;
+          import android.content.res.AssetManager;
+          import android.net.VpnService;
+          import android.os.Build;
+          import android.os.Bundle;
+          import java.io.ByteArrayOutputStream;
+          import java.io.File;
+          import java.io.FileOutputStream;
+          import java.io.InputStream;
+          import java.net.HttpURLConnection;
+          import java.net.URL;
+          import libv2ray.Libv2ray;
+
+          public class ShahabHost extends NativeActivity {
+              private static final int REQ_VPN = 1001;
+              private String pendingJson = null;
+              private String pendingLabel = "SHAHAB";
+
+              public static native void onNativeShake();
+              public static native void onNativeVpnState(int state, String info);
+              public static native void onNativeTraffic(long rxRate, long txRate);
+
+              @Override
+              protected void onCreate(Bundle savedInstanceState) {
+                  super.onCreate(savedInstanceState);
+                  copyGeoAssets();
+                  Libv2ray.initCoreEnv(getFilesDir().getAbsolutePath(), "");
+                  if (Build.VERSION.SDK_INT >= 33) {
+                      if (checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED) {
+                          requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1002);
+                      }
+                  }
+              }
+
+              private void copyGeoAssets() {
+                  String[] files = {"geoip.dat", "geosite.dat", "direct_ir"};
+                  AssetManager am = getAssets();
+                  for (String name : files) {
+                      File out = new File(getFilesDir(), name);
+                      if (out.exists() && out.length() > 1024) continue;
+                      try (InputStream in = am.open(name); FileOutputStream os = new FileOutputStream(out)) {
+                          byte[] buf = new byte[16384];
+                          int len;
+                          while ((len = in.read(buf)) > 0) os.write(buf, 0, len);
+                      } catch (Exception ignored) {}
+                  }
+              }
+
+              public void requestStartVpn(String xrayJson, String label) {
+                  runOnUiThread(() -> {
+                      Intent intent = VpnService.prepare(this);
+                      if (intent != null) {
+                          pendingJson = xrayJson;
+                          pendingLabel = label;
+                          startActivityForResult(intent, REQ_VPN);
+                      } else {
+                          launchVpnService("START", xrayJson, label);
+                      }
+                  });
+              }
+
+              public void requestStopVpn() {
+                  Intent i = new Intent(this, ShahabVpnService.class);
+                  i.setAction("STOP");
+                  startService(i);
+              }
+
+              public static void requestSwitchFromBg(Context ctx, String xrayJson, String label) {
+                  Intent i = new Intent(ctx, ShahabVpnService.class);
+                  i.setAction("SWITCH");
+                  i.putExtra("config", xrayJson);
+                  i.putExtra("label", label);
+                  ctx.startService(i);
+              }
+
+              public void switchVpnConfig(String xrayJson, String label) {
+                  requestSwitchFromBg(this, xrayJson, label);
+              }
+
+              private void launchVpnService(String action, String json, String label) {
+                  Intent i = new Intent(this, ShahabVpnService.class);
+                  i.setAction(action);
+                  i.putExtra("config", json);
+                  i.putExtra("label", label);
+                  if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+                  else startService(i);
+              }
+
+              @Override
+              protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+                  super.onActivityResult(requestCode, resultCode, data);
+                  if (requestCode == REQ_VPN) {
+                      if (resultCode == RESULT_OK && pendingJson != null) {
+                          launchVpnService("START", pendingJson, pendingLabel);
+                      } else {
+                          onNativeVpnState(3, "VPN permission denied");
+                      }
+                      pendingJson = null;
+                  }
+              }
+
+              public long measureDelayNative(String testJson) {
+                  try {
+                      long ms = Libv2ray.measureOutboundDelay(testJson, "https://www.gstatic.com/generate_204");
+                      return ms > 0 ? ms : -1L;
+                  } catch (Throwable t) {
+                      return -1L;
+                  }
+              }
+
+              public String fetchUrl(String urlStr) {
+                  HttpURLConnection conn = null;
+                  try {
+                      URL url = new URL(urlStr);
+                      conn = (HttpURLConnection) url.openConnection();
+                      conn.setConnectTimeout(9000);
+                      conn.setReadTimeout(12000);
+                      conn.setRequestProperty("User-Agent", "ShahabApp/1.0");
+                      if (conn.getResponseCode() != 200) return "";
+                      try (InputStream in = conn.getInputStream(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                          byte[] buf = new byte[8192];
+                          int n;
+                          while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                          return out.toString("UTF-8");
+                      }
+                  } catch (Throwable t) {
+                      return "";
+                  } finally {
+                      if (conn != null) conn.disconnect();
+                  }
+              }
+
+              public void copyToClipboard(String text) {
+                  runOnUiThread(() -> {
+                      ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                      if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("SHAHAB Node", text));
+                  });
+              }
+
+              public String getFilesPath() {
+                  return getFilesDir().getAbsolutePath();
+              }
+          }
+          EOF
+
+          cat << 'EOF' > android_build/app/src/main/java/ir/shahab/stealth/ShahabVpnService.java
+          package ir.shahab.stealth;
+
+          import android.app.Notification;
+          import android.app.NotificationChannel;
+          import android.app.NotificationManager;
+          import android.app.PendingIntent;
+          import android.content.Context;
+          import android.content.Intent;
+          import android.content.pm.ServiceInfo;
+          import android.hardware.Sensor;
+          import android.hardware.SensorEvent;
+          import android.hardware.SensorEventListener;
+          import android.hardware.SensorManager;
+          import android.net.VpnService;
+          import android.os.Build;
+          import android.os.ParcelFileDescriptor;
+          import android.os.PowerManager;
+          import android.os.VibrationEffect;
+          import android.os.Vibrator;
+          import java.io.BufferedReader;
+          import java.io.File;
+          import java.io.FileReader;
+          import java.util.concurrent.Executors;
+          import java.util.concurrent.ScheduledExecutorService;
+          import java.util.concurrent.TimeUnit;
+          import libv2ray.CoreCallbackHandler;
+          import libv2ray.CoreController;
+          import libv2ray.Libv2ray;
+
+          public class ShahabVpnService extends VpnService implements SensorEventListener, CoreCallbackHandler {
+              private static final String CH_ID = "shahab_vpn_channel";
+              private static final int NOTIF_ID = 77;
+              private ParcelFileDescriptor tunInterface = null;
+              private CoreController coreController = null;
+              private SensorManager sensorManager = null;
+              private ScheduledExecutorService statsExec = null;
+              private volatile boolean active = false;
+              private long lastShakePeak = 0;
+              private int shakeCount = 0;
+              private long lastHopTime = 0;
+              private String currentLabel = "SHAHAB";
+
+              @Override
+              public void onCreate() {
+                  super.onCreate();
+                  if (Build.VERSION.SDK_INT >= 26) {
+                      NotificationChannel ch = new NotificationChannel(CH_ID, "SHAHAB Stealth Tunnel", NotificationManager.IMPORTANCE_LOW);
+                      NotificationManager nm = getSystemService(NotificationManager.class);
+                      if (nm != null) nm.createNotificationChannel(ch);
+                  }
+                  sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+              }
+
+              @Override
+              public int onStartCommand(Intent intent, int flags, int startId) {
+                  if (intent == null || intent.getAction() == null) return START_NOT_STICKY;
+                  String action = intent.getAction();
+                  if ("STOP".equals(action)) {
+                      stopVpn(true);
+                      return START_NOT_STICKY;
+                  }
+                  String config = intent.getStringExtra("config");
+                  String label = intent.getStringExtra("label");
+                  if (label != null && !label.isEmpty()) currentLabel = label;
+                  if (config == null || config.isEmpty()) return START_NOT_STICKY;
+
+                  if ("START".equals(action) || "SWITCH".equals(action)) {
+                      if ("SWITCH".equals(action)) vibratePulse(45);
+                      new Thread(() -> startOrSwitchCore(config)).start();
+                  }
+                  return START_STICKY;
+              }
+
+              private synchronized void startOrSwitchCore(String configJson) {
+                  try {
+                      ShahabHost.onNativeVpnState(1, "Linking " + currentLabel + "...");
+                      if (Build.VERSION.SDK_INT >= 34) {
+                          startForeground(NOTIF_ID, buildNotification("Connecting: " + currentLabel),
+                              ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                      } else {
+                          startForeground(NOTIF_ID, buildNotification("Connecting: " + currentLabel));
+                      }
+
+                      if (coreController != null) {
+                          try { coreController.stopLoop(); } catch (Throwable ignored) {}
+                      }
+                      if (tunInterface != null) {
+                          try { tunInterface.close(); } catch (Throwable ignored) {}
+                          tunInterface = null;
+                      }
+
+                      Builder b = new Builder();
+                      b.setSession("SHAHAB");
+                      b.setMtu(1500);
+                      b.addAddress("10.10.14.1", 24);
+                      b.addRoute("0.0.0.0", 0);
+                      b.addDnsServer("1.1.1.1");
+                      try { b.addDisallowedApplication(getPackageName()); } catch (Throwable ignored) {}
+
+                      File irApps = new File(getFilesDir(), "direct_ir");
+                      if (irApps.exists()) {
+                          try (BufferedReader br = new BufferedReader(new FileReader(irApps))) {
+                              String pkg;
+                              while ((pkg = br.readLine()) != null) {
+                                  pkg = pkg.trim();
+                                  if (!pkg.isEmpty() && !pkg.startsWith("#")) {
+                                      try { b.addDisallowedApplication(pkg); } catch (Throwable ignored) {}
+                                  }
+                              }
+                          } catch (Throwable ignored) {}
+                      }
+
+                      tunInterface = b.establish();
+                      if (tunInterface == null) {
+                          ShahabHost.onNativeVpnState(3, "TUN creation failed");
+                          stopVpn(true);
+                          return;
+                      }
+
+                      if (coreController == null) {
+                          coreController = Libv2ray.newCoreController(this);
+                      }
+                      coreController.startLoop(configJson, tunInterface.getFd());
+                      active = true;
+
+                      if (sensorManager != null) {
+                          Sensor acc = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                          if (acc != null) {
+                              sensorManager.unregisterListener(this);
+                              sensorManager.registerListener(this, acc, SensorManager.SENSOR_DELAY_UI);
+                          }
+                      }
+
+                      startStatsPoller();
+                      updateNotification("Protected • " + currentLabel + " (Shake to Hop)");
+                      ShahabHost.onNativeVpnState(2, currentLabel);
+                      vibratePulse(30);
+                  } catch (Throwable t) {
+                      ShahabHost.onNativeVpnState(3, "Core error: " + t.getMessage());
+                      stopVpn(true);
+                  }
+              }
+
+              private void startStatsPoller() {
+                  if (statsExec != null) statsExec.shutdownNow();
+                  statsExec = Executors.newSingleThreadScheduledExecutor();
+                  statsExec.scheduleAtFixedRate(() -> {
+                      if (!active || coreController == null) return;
+                      try {
+                          String s = coreController.queryAllOutboundTrafficStats();
+                          long rx = 0, tx = 0;
+                          if (s != null && !s.isEmpty()) {
+                              for (String item : s.split(";")) {
+                                  String[] p = item.split(",");
+                                  if (p.length == 3 && "proxy".equals(p[0])) {
+                                      long v = Long.parseLong(p[2]);
+                                      if ("downlink".equals(p[1])) rx += v;
+                                      else if ("uplink".equals(p[1])) tx += v;
+                                  }
+                              }
+                          }
+                          ShahabHost.onNativeTraffic(rx, tx);
+                      } catch (Throwable ignored) {}
+                  }, 1, 1, TimeUnit.SECONDS);
+              }
+
+              private synchronized void stopVpn(boolean notify) {
+                  active = false;
+                  if (statsExec != null) {
+                      statsExec.shutdownNow();
+                      statsExec = null;
+                  }
+                  if (sensorManager != null) sensorManager.unregisterListener(this);
+                  if (coreController != null) {
+                      try { coreController.stopLoop(); } catch (Throwable ignored) {}
+                  }
+                  if (tunInterface != null) {
+                      try { tunInterface.close(); } catch (Throwable ignored) {}
+                      tunInterface = null;
+                  }
+                  stopForeground(STOP_FOREGROUND_REMOVE);
+                  stopSelf();
+                  if (notify) ShahabHost.onNativeVpnState(0, "Disconnected");
+              }
+
+              private Notification buildNotification(String text) {
+                  Intent open = new Intent(this, ShahabHost.class);
+                  PendingIntent pi = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_IMMUTABLE);
+                  Notification.Builder nb = Build.VERSION.SDK_INT >= 26
+                      ? new Notification.Builder(this, CH_ID)
+                      : new Notification.Builder(this);
+                  return nb.setContentTitle("SHAHAB // STEALTH")
+                      .setContentText(text)
+                      .setSmallIcon(android.R.drawable.ic_lock_lock)
+                      .setContentIntent(pi)
+                      .setOngoing(true)
+                      .build();
+              }
+
+              private void updateNotification(String text) {
+                  NotificationManager nm = getSystemService(NotificationManager.class);
+                  if (nm != null) nm.notify(NOTIF_ID, buildNotification(text));
+              }
+
+              private void vibratePulse(long ms) {
+                  try {
+                      Vibrator v = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                      if (v == null) return;
+                      if (Build.VERSION.SDK_INT >= 26)
+                          v.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
+                      else v.vibrate(ms);
+                  } catch (Throwable ignored) {}
+              }
+
+              @Override
+              public void onSensorChanged(SensorEvent event) {
+                  if (!active || event.sensor.getType() != Sensor.TYPE_ACCELEROMETER) return;
+                  PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+                  if (pm != null && !pm.isInteractive()) return;
+
+                  float x = event.values[0], y = event.values[1], z = event.values[2];
+                  double g = Math.sqrt(x * x + y * y + z * z) / 9.80665;
+                  long now = System.currentTimeMillis();
+                  if (g > 2.35 && (now - lastHopTime) > 3000) {
+                      if (now - lastShakePeak < 650) {
+                          shakeCount++;
+                      } else {
+                          shakeCount = 1;
+                      }
+                      lastShakePeak = now;
+                      if (shakeCount >= 2) {
+                          shakeCount = 0;
+                          lastHopTime = now;
+                          ShahabHost.onNativeShake();
+                      }
+                  }
+              }
+
+              @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+              @Override public long startup() { return 0; }
+              @Override public long shutdown() { return 0; }
+              @Override public long onEmitStatus(long l, String s) { return 0; }
+              @Override public void onRevoke() { stopVpn(true); }
+              @Override public void onDestroy() { stopVpn(false); super.onDestroy(); }
+          }
+          EOF
+
+      - name: Compile Release APK
+        run: |
+          cd android_build
+          gradle assembleRelease --no-daemon
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: SHAHAB-Stealth-APK
+          path: android_build/app/build/outputs/apk/release/app-release.apk
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: SHAHAB v1.0.${{ github.run_number }}
+          files: android_build/app/build/outputs/apk/release/app-release.apk
+          generate_release_notes: true
